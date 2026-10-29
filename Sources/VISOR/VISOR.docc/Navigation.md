@@ -16,6 +16,24 @@ model identifiers over complete snapshots so a destination resolves current
 data. Content closures perform view resolution in the application target, where
 all relevant feature view types are visible.
 
+## Releasing Sheet Resources
+
+Pass `onSheetPresentationEnded` to the `RouterHost` or `RouterStack` that owns a
+sheet when the application retains resources for its destination. VISOR calls
+it once with the outgoing destination when the Router dismisses or replaces the
+sheet, including native interactive dismissal and removal of the owning host.
+The callback marks the end of presentation ownership, not the end of its
+animation. Nested modal stacks inherit it. Independently mounted tab hosts must
+receive the callback explicitly.
+
+Navigation inside the sheet, updates with the same presentation identity, and
+temporary disappearance of a host do not release the sheet. Host removal also
+ends presentations owned by its cached tab Routers and modal descendants, even
+when application code retains those Routers. Cleanup should use the returned
+destination's identifier so a replacement's resources remain intact. A retained
+child Router from an ended presentation cannot dismiss a newer presentation
+through its former parent.
+
 ## Defining Destinations
 
 Define destination types as plain `Hashable` enums:

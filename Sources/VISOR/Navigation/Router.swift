@@ -346,7 +346,8 @@ public final class Router<Scene: NavigationScene> {
   /// Dismiss the currently presented sheet.
   ///
   /// When called on a router that does not itself hold the sheet presentation,
-  /// walks up the parent chain to find the ancestor that does and clears it there.
+  /// walks up the current ownership chain to find the ancestor that does and clears it there.
+  /// A child from an ended presentation cannot dismiss a replacement.
   ///
   /// - Returns: `true` when a sheet was dismissed; otherwise `false`.
   @discardableResult
@@ -570,6 +571,21 @@ public final class Router<Scene: NavigationScene> {
     onOutcome(openDeepLink(url))
   }
 
+  package func registerPresentationOwner(
+    _ id: UUID,
+    onSheetPresentationEnded: @escaping @MainActor (Scene.Sheet) -> Void,
+  ) {
+    presentationOwnerID = id
+    sheetPresentationEnded = onSheetPresentationEnded
+  }
+
+  package func releasePresentationOwner(_ id: UUID) {
+    guard presentationOwnerID == id else { return }
+    endOwnedPresentations()
+    presentationOwnerID = nil
+    sheetPresentationEnded = nil
+  }
+
   // MARK: Private
 
   // The channel is the only selection storage. The public setter validates
@@ -583,7 +599,12 @@ public final class Router<Scene: NavigationScene> {
   @ObservationIgnored private var rootChildren = [Scene.Root: Router]()
   @ObservationIgnored private let treeContext: RouterTreeContext<Scene>
   @ObservationIgnored private var isMounted = false
-  private var modalPresentation: RouterModalPresentation<Scene>?
+  @ObservationIgnored private var presentationOwnerID: UUID?
+  @ObservationIgnored private var sheetPresentationEnded: (@MainActor (Scene.Sheet) -> Void)?
+
+  private var modalPresentation: RouterModalPresentation<Scene>? {
+    didSet { endReplacedPresentation(oldValue) }
+  }
 
   private var rootRouter: Router {
     parent?.rootRouter ?? self
@@ -621,6 +642,33 @@ public final class Router<Scene: NavigationScene> {
 
   private nonisolated static func isASCIILetter(_ scalar: Unicode.Scalar) -> Bool {
     (65...90).contains(scalar.value) || (97...122).contains(scalar.value)
+  }
+
+  private func endOwnedPresentations() {
+    modalPresentation = nil
+    for child in rootChildren.values {
+      child.endOwnedPresentations()
+    }
+  }
+
+  private func endReplacedPresentation(_ previous: RouterModalPresentation<Scene>?) {
+    switch previous {
+    case .sheet(let previous):
+      if
+        case .sheet(let current) = modalPresentation,
+        current.router === previous.router { return }
+      previous.router.endOwnedPresentations()
+      sheetPresentationEnded?(previous.destination)
+
+    case .fullScreen(let previous):
+      if
+        case .fullScreen(let current) = modalPresentation,
+        current.router === previous.router { return }
+      previous.router.endOwnedPresentations()
+
+    case nil:
+      break
+    }
   }
 
   private func isDescendant(of router: Router) -> Bool {
@@ -707,12 +755,26 @@ public final class Router<Scene: NavigationScene> {
     navigationPath.removeAll()
   }
 
+  private func ownsChild(_ child: Router) -> Bool {
+    if let root = child.rootDestination {
+      return rootChildren[root] === child
+    }
+    switch modalPresentation {
+    case .sheet(let presentation):
+      return presentation.router === child
+    case .fullScreen(let presentation):
+      return presentation.router === child
+    case nil:
+      return false
+    }
+  }
+
   private func dismissSheetLocally() -> Bool {
     if case .sheet = modalPresentation {
       log("dismissSheet")
       modalPresentation = nil
       return true
-    } else if let parent {
+    } else if let parent, parent.ownsChild(self) {
       log("dismissSheet (walking up)")
       return parent.dismissSheetLocally()
     }
@@ -724,7 +786,7 @@ public final class Router<Scene: NavigationScene> {
       log("dismissFullScreen")
       modalPresentation = nil
       return true
-    } else if let parent {
+    } else if let parent, parent.ownsChild(self) {
       log("dismissFullScreen (walking up)")
       return parent.dismissFullScreenLocally()
     }

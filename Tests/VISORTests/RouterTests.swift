@@ -695,12 +695,12 @@ struct RouterTests {
   }
 
   @Test
-  func `dismissFullScreen walks up from deep child to clear presentation`() {
+  func `dismissFullScreen walks up from deep child to clear presentation`() throws {
     let root = Router<TestScene>()
     root.selectedRoot = .home
     let rootChild = root.childRouter(for: .home)
     rootChild.present(fullScreen: .tutorial)
-    let fullScreenChild = rootChild.childRouter()
+    let fullScreenChild = try #require(rootChild.fullScreenPresentation?.router)
 
     // fullScreenChild doesn't hold the presentation — rootChild does.
     fullScreenChild.dismissFullScreen()
@@ -709,12 +709,12 @@ struct RouterTests {
   }
 
   @Test
-  func `dismissSheet walks up from deep child to clear presentation`() {
+  func `dismissSheet walks up from deep child to clear presentation`() throws {
     let root = Router<TestScene>()
     root.selectedRoot = .home
     let rootChild = root.childRouter(for: .home)
     rootChild.present(sheet: .profile)
-    let sheetChild = rootChild.childRouter()
+    let sheetChild = try #require(rootChild.sheetPresentation?.router)
 
     sheetChild.dismissSheet()
 

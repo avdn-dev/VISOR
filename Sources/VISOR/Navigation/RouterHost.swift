@@ -21,6 +21,13 @@ import SwiftUI
 /// outcome and does not invoke this host callback.
 ///
 /// Use ``RouterStack`` when the hosted layout is a single `NavigationStack`.
+/// Pass `onSheetPresentationEnded` to release resources associated with a sheet.
+/// The callback receives the outgoing destination once when the Router removes
+/// or replaces its presentation, including native dismissal and host teardown.
+/// It runs when ownership ends, not when the dismissal animation completes.
+/// Pushing within a sheet, updating its payload with the same identity, and
+/// temporarily hiding a host do not end ownership. Modal child stacks inherit
+/// the callback; separately mounted tab hosts must receive it explicitly.
 public struct RouterHost<
   Scene: NavigationScene,
   Content: View,
@@ -35,6 +42,7 @@ public struct RouterHost<
   public init(
     router: Router<Scene>,
     onDeepLinkOutcome: @escaping @MainActor (DeepLinkOutcome<Scene>) -> Void = { _ in },
+    onSheetPresentationEnded: @escaping @MainActor (Scene.Sheet) -> Void = { _ in },
     @ViewBuilder pushContent: @escaping (Scene.Push) -> PushView,
     @ViewBuilder sheetContent: @escaping (Scene.Sheet) -> SheetView,
     @ViewBuilder fullScreenContent: @escaping (Scene.FullScreen) -> FullScreenView,
@@ -46,6 +54,7 @@ public struct RouterHost<
     self.sheetContent = sheetContent
     self.fullScreenContent = fullScreenContent
     self.onDeepLinkOutcome = onDeepLinkOutcome
+    self.onSheetPresentationEnded = onSheetPresentationEnded
   }
 
   /// Creates a host for a cached top-level destination Router.
@@ -53,6 +62,7 @@ public struct RouterHost<
     parentRouter: Router<Scene>,
     root: Scene.Root,
     onDeepLinkOutcome: @escaping @MainActor (DeepLinkOutcome<Scene>) -> Void = { _ in },
+    onSheetPresentationEnded: @escaping @MainActor (Scene.Sheet) -> Void = { _ in },
     @ViewBuilder pushContent: @escaping (Scene.Push) -> PushView,
     @ViewBuilder sheetContent: @escaping (Scene.Sheet) -> SheetView,
     @ViewBuilder fullScreenContent: @escaping (Scene.FullScreen) -> FullScreenView,
@@ -61,6 +71,7 @@ public struct RouterHost<
     self.init(
       router: parentRouter.childRouter(for: root),
       onDeepLinkOutcome: onDeepLinkOutcome,
+      onSheetPresentationEnded: onSheetPresentationEnded,
       pushContent: pushContent,
       sheetContent: sheetContent,
       fullScreenContent: fullScreenContent,
@@ -78,6 +89,7 @@ public struct RouterHost<
       sheetContent: sheetContent,
       fullScreenContent: fullScreenContent,
       onDeepLinkOutcome: onDeepLinkOutcome,
+      onSheetPresentationEnded: onSheetPresentationEnded,
     )
     .environment(router)
     .environment(\._visorRouter, router)
@@ -97,6 +109,7 @@ public struct RouterHost<
   private let sheetContent: (Scene.Sheet) -> SheetView
   private let fullScreenContent: (Scene.FullScreen) -> FullScreenView
   private let onDeepLinkOutcome: @MainActor (DeepLinkOutcome<Scene>) -> Void
+  private let onSheetPresentationEnded: @MainActor (Scene.Sheet) -> Void
 }
 
 // MARK: - RouterHostContent
@@ -117,6 +130,9 @@ private struct RouterHostContent<
   let sheetContent: (Scene.Sheet) -> SheetView
   let fullScreenContent: (Scene.FullScreen) -> FullScreenView
   let onDeepLinkOutcome: @MainActor (DeepLinkOutcome<Scene>) -> Void
+  let onSheetPresentationEnded: @MainActor (Scene.Sheet) -> Void
+
+  @State var presentationOwnership = RouterPresentationOwnership()
 
   var body: some View {
     content
@@ -124,6 +140,7 @@ private struct RouterHostContent<
         RouterStack(
           presentedRouter: presentation.router,
           onDeepLinkOutcome: onDeepLinkOutcome,
+          onSheetPresentationEnded: onSheetPresentationEnded,
           pushContent: pushContent,
           sheetContent: sheetContent,
           fullScreenContent: fullScreenContent,
@@ -135,12 +152,16 @@ private struct RouterHostContent<
         RouterStack(
           presentedRouter: presentation.router,
           onDeepLinkOutcome: onDeepLinkOutcome,
+          onSheetPresentationEnded: onSheetPresentationEnded,
           pushContent: pushContent,
           sheetContent: sheetContent,
           fullScreenContent: fullScreenContent,
         ) {
           fullScreenContent(presentation.destination)
         }
+      }
+      .onAppear {
+        presentationOwnership.attach(to: router, onSheetPresentationEnded: onSheetPresentationEnded)
       }
   }
 }
