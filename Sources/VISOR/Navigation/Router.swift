@@ -359,8 +359,9 @@ public final class Router<Scene: NavigationScene> {
   /// Dismiss the currently presented full-screen destination.
   ///
   /// When called on a router that does not itself hold the full-screen
-  /// presentation, walks up the parent chain to find the ancestor that does
-  /// and clears it there.
+  /// presentation, walks up the current ownership chain to find the ancestor
+  /// that does and clears it there.
+  /// A child from an ended presentation cannot dismiss a replacement.
   ///
   /// - Returns: `true` when a full-screen destination was dismissed; otherwise
   ///   `false`.
@@ -645,7 +646,9 @@ public final class Router<Scene: NavigationScene> {
   }
 
   private func endOwnedPresentations() {
-    modalPresentation = nil
+    if modalPresentation != nil {
+      modalPresentation = nil
+    }
     for child in rootChildren.values {
       child.endOwnedPresentations()
     }

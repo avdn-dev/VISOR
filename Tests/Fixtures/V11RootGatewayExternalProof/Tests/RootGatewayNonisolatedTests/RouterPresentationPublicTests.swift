@@ -1,5 +1,3 @@
-// Created by avdn-dev on 29.10.2026.
-
 import AppKit
 import SwiftUI
 import Testing
@@ -12,7 +10,7 @@ struct RouterPresentationPublicTests {
   // MARK: Internal
 
   @Test(arguments: [false, true], [false, true])
-  func mountedOwnerEndsPresentation(useStack: Bool, removeOwner: Bool) async throws {
+  func `A mounted owner ends its sheet once`(useStack: Bool, removeOwner: Bool) async throws {
     _ = NSApplication.shared
     let router = Router<Scene>()
     var ready = false

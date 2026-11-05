@@ -28,6 +28,9 @@ import SwiftUI
 /// Pushing within a sheet, updating its payload with the same identity, and
 /// temporarily hiding a host do not end ownership. Modal child stacks inherit
 /// the callback; separately mounted tab hosts must receive it explicitly.
+/// The host keeps the callback it received when it last appeared, so capture
+/// owners that outlive the host rather than values that change while it is
+/// visible.
 public struct RouterHost<
   Scene: NavigationScene,
   Content: View,
@@ -123,6 +126,8 @@ private struct RouterHostContent<
   FullScreenView: View,
 >: View {
 
+  // MARK: Internal
+
   @Bindable var router: Router<Scene>
 
   let content: Content
@@ -131,8 +136,6 @@ private struct RouterHostContent<
   let fullScreenContent: (Scene.FullScreen) -> FullScreenView
   let onDeepLinkOutcome: @MainActor (DeepLinkOutcome<Scene>) -> Void
   let onSheetPresentationEnded: @MainActor (Scene.Sheet) -> Void
-
-  @State var presentationOwnership = RouterPresentationOwnership()
 
   var body: some View {
     content
@@ -164,6 +167,11 @@ private struct RouterHostContent<
         presentationOwnership.attach(to: router, onSheetPresentationEnded: onSheetPresentationEnded)
       }
   }
+
+  // MARK: Private
+
+  @State private var presentationOwnership = RouterPresentationOwnership()
+
 }
 
 // MARK: - Platform-Adaptive Presentation

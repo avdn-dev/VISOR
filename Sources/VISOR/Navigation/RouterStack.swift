@@ -25,6 +25,9 @@ import SwiftUI
 /// Pushing within a sheet, updating its payload with the same identity, and
 /// temporarily hiding a host do not end ownership. Modal child stacks inherit
 /// the callback; separately mounted tab hosts must receive it explicitly.
+/// The host keeps the callback it received when it last appeared, so capture
+/// owners that outlive the host rather than values that change while it is
+/// visible.
 public struct RouterStack<
   Scene: NavigationScene,
   Content: View,

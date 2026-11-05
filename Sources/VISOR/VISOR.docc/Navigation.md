@@ -24,7 +24,9 @@ it once with the outgoing destination when the Router dismisses or replaces the
 sheet, including native interactive dismissal and removal of the owning host.
 The callback marks the end of presentation ownership, not the end of its
 animation. Nested modal stacks inherit it. Independently mounted tab hosts must
-receive the callback explicitly.
+receive the callback explicitly. A host keeps the callback it received when it
+last appeared, so the callback should capture owners that outlive the host
+rather than values that change while it is visible.
 
 Navigation inside the sheet, updates with the same presentation identity, and
 temporary disappearance of a host do not release the sheet. Host removal also

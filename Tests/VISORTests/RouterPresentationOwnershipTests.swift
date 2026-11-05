@@ -1,4 +1,9 @@
-// Created by avdn-dev on 29.10.2026.
+//
+//  RouterPresentationOwnershipTests.swift
+//  VISORTests
+//
+//  Created by avdn-dev on 29.10.2026.
+//
 
 import Testing
 @testable import VISOR
@@ -6,7 +11,7 @@ import Testing
 @MainActor
 struct RouterPresentationOwnershipTests {
   @Test
-  func navigationAndVisibilityDoNotEndPresentation() throws {
+  func `Navigation and visibility changes keep the sheet presented`() throws {
     let router = Router<SingleStackTestScene>()
     router.activate()
     let ownership = RouterPresentationOwnership()
@@ -24,7 +29,7 @@ struct RouterPresentationOwnershipTests {
   }
 
   @Test
-  func nativeBindingAndProgrammaticDismissalEndOnce() {
+  func `Native and programmatic dismissal each end a sheet once`() {
     let router = Router<SingleStackTestScene>()
     router.activate()
     let ownership = RouterPresentationOwnership()
@@ -42,7 +47,7 @@ struct RouterPresentationOwnershipTests {
   }
 
   @Test
-  func replacementEndsOnlyOutgoingIdentity() throws {
+  func `Replacement ends only the outgoing sheet identity`() throws {
     let router = Router<IdentifiedPresentationTestScene>()
     router.activate()
     let ownership = RouterPresentationOwnership()
@@ -65,7 +70,7 @@ struct RouterPresentationOwnershipTests {
   }
 
   @Test
-  func ownerRemovalEndsNestedPresentationsEvenWithRetainedRouters() throws {
+  func `Owner removal ends nested presentations even when their Routers are retained`() throws {
     let root = Router<TestScene>()
     var rootOwnership: RouterPresentationOwnership? = RouterPresentationOwnership()
     rootOwnership?.attach(to: root) { _ in }
@@ -89,7 +94,7 @@ struct RouterPresentationOwnershipTests {
   }
 
   @Test
-  func outgoingModalChildCannotDismissReplacement() throws {
+  func `An outgoing modal child cannot dismiss its replacement`() throws {
     let router = Router<SingleStackTestScene>()
     router.activate()
     router.present(sheet: .preferences)
@@ -110,7 +115,7 @@ struct RouterPresentationOwnershipTests {
   }
 
   @Test
-  func retiredHostCannotReleaseNewHost() {
+  func `A retired host cannot release a newer host`() {
     let router = Router<SingleStackTestScene>()
     router.activate()
     var old: RouterPresentationOwnership? = RouterPresentationOwnership()
