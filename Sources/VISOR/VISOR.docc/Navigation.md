@@ -33,8 +33,8 @@ temporary disappearance of a host do not release the sheet. Host removal also
 ends presentations owned by its cached tab Routers and modal descendants, even
 when application code retains those Routers. Cleanup should use the returned
 destination's identifier so a replacement's resources remain intact. A retained
-child Router from an ended presentation cannot dismiss a newer presentation
-through its former parent.
+child Router from an ended presentation cannot dismiss a newer presentation,
+even after its former parent is released.
 
 ## Defining Destinations
 

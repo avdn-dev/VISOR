@@ -112,6 +112,21 @@ struct RouterPresentationOwnershipTests {
     #expect(router.presentingFullScreen == .tutorial)
     let currentFullScreen = try #require(router.fullScreenPresentation?.router)
     #expect(currentFullScreen.dismissFullScreen())
+    // Keep only the nested Router so replacing the sheet releases its parent.
+    let nestedFullScreen = try {
+      router.present(sheet: .preferences)
+      let sheet = try #require(router.sheetPresentation?.router)
+      sheet.present(fullScreen: .onboarding)
+      return try #require(sheet.fullScreenPresentation?.router)
+    }()
+    router.present(sheet: .profile)
+    #expect(nestedFullScreen.parent == nil)
+    #expect(!nestedFullScreen.dismissSheet())
+    #expect(router.presentingSheet == .profile)
+    router.present(fullScreen: .tutorial)
+    #expect(!nestedFullScreen.dismissFullScreen())
+    nestedFullScreen.present(sheet: .preferences)
+    #expect(router.presentingFullScreen == .tutorial)
   }
 
   @Test

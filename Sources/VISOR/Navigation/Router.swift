@@ -684,7 +684,9 @@ public final class Router<Scene: NavigationScene> {
   }
 
   private func navigationActionTarget(for action: String) -> Router? {
-    guard parent == nil else { return self }
+    // Use the level, not the weak parent, so a child stays local after its
+    // parent is released.
+    guard level == 0 else { return self }
 
     if let target = currentNavigationActionTarget {
       return target
