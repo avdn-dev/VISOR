@@ -16,6 +16,10 @@ private struct _LazyViewModelContent<VM: ViewModel, Content: View, Pending: View
   let ready: (VM, ViewModelBindings<VM>) -> Content
 
   var body: some View {
+    // `Group` adds no layout container: ready, pending and failure views join
+    // the enclosing container as authored, so a multi-view `readyContent` is
+    // arranged by its parent. A stack here would turn it into a single subview.
+    // The modifiers below tolerate re-running should SwiftUI apply them per branch.
     Group {
       if !isEnabled {
         Color.clear
