@@ -17,7 +17,7 @@ public struct NavigationButton<Scene: NavigationScene, Label: View>: View {
     push destination: Scene.Push,
     @ViewBuilder label: () -> Label,
   ) {
-    action = { router in _ = router.push(destination) }
+    self.destination = .push(destination)
     self.label = label()
   }
 
@@ -26,7 +26,7 @@ public struct NavigationButton<Scene: NavigationScene, Label: View>: View {
     sheet destination: Scene.Sheet,
     @ViewBuilder label: () -> Label,
   ) {
-    action = { router in _ = router.present(sheet: destination) }
+    self.destination = .sheet(destination)
     self.label = label()
   }
 
@@ -35,7 +35,7 @@ public struct NavigationButton<Scene: NavigationScene, Label: View>: View {
     fullScreen destination: Scene.FullScreen,
     @ViewBuilder label: () -> Label,
   ) {
-    action = { router in _ = router.present(fullScreen: destination) }
+    self.destination = .fullScreen(destination)
     self.label = label()
   }
 
@@ -43,7 +43,7 @@ public struct NavigationButton<Scene: NavigationScene, Label: View>: View {
 
   public var body: some View {
     Button {
-      action(router)
+      router.navigate(to: destination)
     } label: {
       label
     }
@@ -53,6 +53,6 @@ public struct NavigationButton<Scene: NavigationScene, Label: View>: View {
 
   @Environment(Router<Scene>.self) private var router
 
-  private let action: (Router<Scene>) -> Void
+  private let destination: Destination<Scene>
   private let label: Label
 }
