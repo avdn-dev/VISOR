@@ -150,33 +150,47 @@ MainActor-by-default targets.
 
 ## Writing Content Closures
 
-Content closures map route values to views. Write them as `@ViewBuilder`
-functions that switch over each destination:
+Content closures map route values to views. Give each presentation style a
+small `View` that switches over its destination, and pass that view's
+initialiser as the closure:
 
 ```swift
-@ViewBuilder
-func pushContent(for destination: AppPush) -> some View {
-  switch destination {
-  case .detail(let id): DetailScreen(id: id)
-  case .settings: SettingsScreen()
+struct AppPushContent: View {
+  let destination: AppPush
+
+  var body: some View {
+    switch destination {
+    case .detail(let id): DetailScreen(id: id)
+    case .settings: SettingsScreen()
+    }
   }
 }
 
-@ViewBuilder
-func sheetContent(for destination: AppSheet) -> some View {
-  switch destination {
-  case .preferences: PreferencesScreen()
-  case .share(let itemID): ShareScreen(itemID: itemID)
+struct AppSheetContent: View {
+  let destination: AppSheet
+
+  var body: some View {
+    switch destination {
+    case .preferences: PreferencesScreen()
+    case .share(let itemID): ShareScreen(itemID: itemID)
+    }
   }
 }
 
-@ViewBuilder
-func fullScreenContent(for destination: AppFullScreen) -> some View {
-  switch destination {
-  case .onboarding: OnboardingScreen()
+struct AppFullScreenContent: View {
+  let destination: AppFullScreen
+
+  var body: some View {
+    switch destination {
+    case .onboarding: OnboardingScreen()
+    }
   }
 }
 ```
+
+A dedicated view gives SwiftUI a boundary it can skip while the destination is
+unchanged. A function returning `some View` has no such boundary and runs again
+whenever its caller's body does.
 
 ## Router
 
@@ -289,9 +303,9 @@ Use ``RouterStack`` when a navigation surface is one `NavigationStack`:
 
 RouterStack(
   router: router,
-  pushContent: pushContent(for:),
-  sheetContent: sheetContent(for:),
-  fullScreenContent: fullScreenContent(for:)
+  pushContent: AppPushContent.init,
+  sheetContent: AppSheetContent.init,
+  fullScreenContent: AppFullScreenContent.init
 ) {
   HomeScreen()
 }
@@ -302,7 +316,7 @@ For a push-only scene, omit the modal resolvers:
 ```swift
 RouterStack(
   router: router,
-  pushContent: pushContent(for:)
+  pushContent: AppPushContent.init
 ) {
   HomeScreen()
 }
@@ -339,17 +353,17 @@ struct AppRootView: View {
 
     RouterHost(
       router: router,
-      pushContent: pushContent(for:),
-      sheetContent: sheetContent(for:),
-      fullScreenContent: fullScreenContent(for:)
+      pushContent: AppPushContent.init,
+      sheetContent: AppSheetContent.init,
+      fullScreenContent: AppFullScreenContent.init
     ) {
       TabView(selection: $router.selectedRoot) {
         RouterStack(
           parentRouter: router,
           root: .home,
-          pushContent: pushContent(for:),
-          sheetContent: sheetContent(for:),
-          fullScreenContent: fullScreenContent(for:)
+          pushContent: AppPushContent.init,
+          sheetContent: AppSheetContent.init,
+          fullScreenContent: AppFullScreenContent.init
         ) {
           HomeScreen()
         }
@@ -359,9 +373,9 @@ struct AppRootView: View {
         RouterStack(
           parentRouter: router,
           root: .profile,
-          pushContent: pushContent(for:),
-          sheetContent: sheetContent(for:),
-          fullScreenContent: fullScreenContent(for:)
+          pushContent: AppPushContent.init,
+          sheetContent: AppSheetContent.init,
+          fullScreenContent: AppFullScreenContent.init
         ) {
           ProfileScreen()
         }
@@ -390,9 +404,9 @@ struct SplitAppRootView: View {
 
     RouterHost(
       router: router,
-      pushContent: pushContent(for:),
-      sheetContent: sheetContent(for:),
-      fullScreenContent: fullScreenContent(for:)
+      pushContent: AppPushContent.init,
+      sheetContent: AppSheetContent.init,
+      fullScreenContent: AppFullScreenContent.init
     ) {
       NavigationSplitView {
         List(selection: $router.selectedRoot) {
@@ -406,11 +420,11 @@ struct SplitAppRootView: View {
           RouterStack(
             parentRouter: router,
             root: root,
-            pushContent: pushContent(for:),
-            sheetContent: sheetContent(for:),
-            fullScreenContent: fullScreenContent(for:)
+            pushContent: AppPushContent.init,
+            sheetContent: AppSheetContent.init,
+            fullScreenContent: AppFullScreenContent.init
           ) {
-            rootContent(for: root)
+            AppRootContent(root: root)
           }
         } else {
           ContentUnavailableView(

@@ -87,6 +87,13 @@ nonisolated enum DocumentationLoadFailure: Error, Equatable, Hashable, Sendable 
   case unavailable
 }
 
+// MARK: - DocumentationItem
+
+nonisolated struct DocumentationItem: Identifiable, Hashable, Sendable {
+  let id: Int
+  let title: String
+}
+
 // MARK: - DocumentationViewModel
 
 @MainActor
@@ -113,7 +120,7 @@ final class DocumentationViewModel {
     init(
       revision: Int = -1,
       draft: String = "",
-      items: Loadable<[String], DocumentationLoadFailure> = .loading,
+      items: Loadable<[DocumentationItem], DocumentationLoadFailure> = .loading,
     ) {
       self.revision = revision
       self.draft = draft
@@ -126,7 +133,7 @@ final class DocumentationViewModel {
     private(set) var revision: Int
 
     var draft: String
-    private(set) var items: Loadable<[String], DocumentationLoadFailure>
+    private(set) var items: Loadable<[DocumentationItem], DocumentationLoadFailure>
 
   }
 
@@ -154,7 +161,7 @@ final class DocumentationViewModel {
 
 extension DocumentationViewModel.State {
   convenience init(previewRevision: Int, previewDraft: String) {
-    self.init(items: .loaded(["Preview item"]))
+    self.init(items: .loaded([DocumentationItem(id: 1, title: "Preview item")]))
     self[\.revision] = previewRevision
     self[\.draft] = previewDraft
   }
@@ -176,14 +183,13 @@ struct DocumentationScreen: View {
 
 @MainActor
 struct DocumentationContent: View {
-  @Bindable var state: DocumentationViewModel.State
-
+  let state: DocumentationViewModel.State
   let onAction: (DocumentationViewModel.Action) -> Void
 
   var body: some View {
     VStack {
       Text("Revision \(state.revision)")
-      TextField("Draft", text: $state[\.draft])
+      DocumentationDraftField(state: state)
 
       switch state.items {
       case .loading:
@@ -193,8 +199,8 @@ struct DocumentationContent: View {
         ContentUnavailableView("No Items", systemImage: "tray")
 
       case .loaded(let items):
-        ForEach(items, id: \.self) { item in
-          Text(item)
+        ForEach(items) { item in
+          Text(item.title)
         }
 
       case .failure(let failure):
@@ -216,6 +222,30 @@ struct DocumentationContent: View {
   }
 }
 
+// MARK: - DocumentationDraftField
+
+@MainActor
+struct DocumentationDraftField: View {
+  @Bindable var state: DocumentationViewModel.State
+
+  var body: some View {
+    TextField("Draft", text: $state[\.draft])
+  }
+}
+
+// MARK: - DocumentationPushContent
+
+@MainActor
+struct DocumentationPushContent: View {
+  let destination: DocumentationPush
+
+  var body: some View {
+    switch destination {
+    case .detail(let id): Text("Detail \(id)")
+    }
+  }
+}
+
 // MARK: - DocumentationRoot
 
 @MainActor
@@ -226,11 +256,7 @@ struct DocumentationRoot: View {
   var body: some View {
     RouterStack(
       router: router,
-      pushContent: { destination in
-        switch destination {
-        case .detail(let id): Text("Detail \(id)")
-        }
-      },
+      pushContent: DocumentationPushContent.init,
       sheetContent: { _ in Text("Preferences") },
       fullScreenContent: { _ in Text("Onboarding") },
     ) {
@@ -259,11 +285,7 @@ struct DocumentationPushOnlyRoot: View {
   var body: some View {
     RouterStack(
       router: router,
-      pushContent: { destination in
-        switch destination {
-        case .detail(let id): Text("Detail \(id)")
-        }
-      },
+      pushContent: DocumentationPushContent.init,
     ) {
       Text("Library")
     }
@@ -285,7 +307,7 @@ struct DocumentationSplitRoot: View {
 
     RouterHost(
       router: router,
-      pushContent: pushContent(for:),
+      pushContent: DocumentationPushContent.init,
       sheetContent: { _ in Text("Preferences") },
       fullScreenContent: { _ in Text("Onboarding") },
     ) {
@@ -300,7 +322,7 @@ struct DocumentationSplitRoot: View {
           RouterStack(
             parentRouter: router,
             root: root,
-            pushContent: pushContent(for:),
+            pushContent: DocumentationPushContent.init,
             sheetContent: { _ in Text("Preferences") },
             fullScreenContent: { _ in Text("Onboarding") },
           ) {
@@ -316,13 +338,6 @@ struct DocumentationSplitRoot: View {
   // MARK: Private
 
   @State private var router = Router<DocumentationScene>.preview(root: .library)
-
-  @ViewBuilder
-  private func pushContent(for destination: DocumentationPush) -> some View {
-    switch destination {
-    case .detail(let id): Text("Detail \(id)")
-    }
-  }
 }
 
 // MARK: - DocumentationTabRoot
@@ -337,18 +352,34 @@ struct DocumentationTabRoot: View {
 
     RouterHost(
       router: router,
-      pushContent: pushContent(for:),
+      pushContent: DocumentationPushContent.init,
       sheetContent: { _ in Text("Preferences") },
       fullScreenContent: { _ in Text("Onboarding") },
     ) {
       TabView(selection: $router.selectedRoot) {
-        rootStack(for: .library)
-          .tabItem { Label("Library", systemImage: "books.vertical") }
-          .tag(DocumentationRootDestination.library as DocumentationRootDestination?)
+        RouterStack(
+          parentRouter: router,
+          root: .library,
+          pushContent: DocumentationPushContent.init,
+          sheetContent: { _ in Text("Preferences") },
+          fullScreenContent: { _ in Text("Onboarding") },
+        ) {
+          Text("Library")
+        }
+        .tabItem { Label("Library", systemImage: "books.vertical") }
+        .tag(DocumentationRootDestination.library as DocumentationRootDestination?)
 
-        rootStack(for: .settings)
-          .tabItem { Label("Settings", systemImage: "gear") }
-          .tag(DocumentationRootDestination.settings as DocumentationRootDestination?)
+        RouterStack(
+          parentRouter: router,
+          root: .settings,
+          pushContent: DocumentationPushContent.init,
+          sheetContent: { _ in Text("Preferences") },
+          fullScreenContent: { _ in Text("Onboarding") },
+        ) {
+          Text("Settings")
+        }
+        .tabItem { Label("Settings", systemImage: "gear") }
+        .tag(DocumentationRootDestination.settings as DocumentationRootDestination?)
       }
     }
   }
@@ -356,25 +387,6 @@ struct DocumentationTabRoot: View {
   // MARK: Private
 
   @State private var router = Router<DocumentationScene>.preview(root: .library)
-
-  private func rootStack(for root: DocumentationRootDestination) -> some View {
-    RouterStack(
-      parentRouter: router,
-      root: root,
-      pushContent: pushContent(for:),
-      sheetContent: { _ in Text("Preferences") },
-      fullScreenContent: { _ in Text("Onboarding") },
-    ) {
-      Text(root.title)
-    }
-  }
-
-  @ViewBuilder
-  private func pushContent(for destination: DocumentationPush) -> some View {
-    switch destination {
-    case .detail(let id): Text("Detail \(id)")
-    }
-  }
 }
 
 // MARK: - DocumentationContentPreviews
