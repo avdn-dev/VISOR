@@ -12,7 +12,58 @@ swift build \
   --package-path "$proof_directory" \
   --target RootGatewayAccessControlProbe
 
+# One whole-module compiler process type-checks each probe batch against the
+# products built above, so every diagnostic of a batch is reported together. A
+# build may stop at its first failed compile job and hide the diagnostics
+# expected from the others. Type-checking ends before SIL diagnostics, so a
+# probe must be rejected by then.
+bin_path=$(swift build --package-path "$proof_directory" --show-bin-path)
+
+# SwiftPM's native build system keeps modules in a Modules directory and
+# suffixes macro executables with -tool.
+if [ -d "$bin_path/Modules" ]; then
+  modules_path=$bin_path/Modules
+else
+  modules_path=$bin_path
+fi
+
+if [ -x "$bin_path/VISORMacros-tool" ]; then
+  macro_plugin=$bin_path/VISORMacros-tool
+else
+  macro_plugin=$bin_path/VISORMacros
+fi
+
+typecheck_probe() {
+  target=$1
+  shift
+
+  xcrun swiftc \
+    -typecheck \
+    -whole-module-optimization \
+    -module-name "$target" \
+    -swift-version 6 \
+    -parse-as-library \
+    -target "$(uname -m)-apple-macosx14.0" \
+    -module-cache-path "$module_cache" \
+    -D SWIFT_PACKAGE \
+    -D DEBUG \
+    -I "$modules_path" \
+    -load-plugin-executable "$macro_plugin#VISORMacros" \
+    "$@" \
+    "$proof_directory/Sources/$target"/*.swift
+}
+
 probe_output=
+
+verify_probe_compiles() {
+  target=$1
+
+  if ! probe_output=$(typecheck_probe "$target" 2>&1); then
+    echo "The $target probes must compile while no probe is enabled:" >&2
+    echo "$probe_output" >&2
+    exit 1
+  fi
+}
 
 run_rejected_batch() {
   target=$1
@@ -20,10 +71,7 @@ run_rejected_batch() {
   shift 2
 
   set +e
-  probe_output=$(swift build \
-    --package-path "$proof_directory" \
-    --target "$target" \
-    "$@" 2>&1)
+  probe_output=$(typecheck_probe "$target" "$@" 2>&1)
   status=$?
   set -e
 
@@ -70,21 +118,24 @@ verify_hidden_type() {
   esac
 }
 
+verify_probe_compiles RootGatewayAccessControlProbe
+verify_probe_compiles RootObservationAccessControlProbe
+
 run_rejected_batch \
   RootGatewayAccessControlProbe \
   "gateway access-control probes" \
-  -Xswiftc -DVISOR_PROBE_LAZY_VIEW_MODEL \
-  -Xswiftc -DVISOR_PROBE_FIELD_NAME \
-  -Xswiftc -DVISOR_PROBE_FIELD_IDENTITY \
-  -Xswiftc -DVISOR_PROBE_FIELD_ELIGIBILITY \
-  -Xswiftc -DVISOR_PROBE_ERASED_READ \
-  -Xswiftc -DVISOR_PROBE_SHEET_SETTER \
-  -Xswiftc -DVISOR_PROBE_FULL_SCREEN_SETTER \
-  -Xswiftc -DVISOR_PROBE_ROUTER_LEVEL \
-  -Xswiftc -DVISOR_PROBE_ROUTER_ROOT_DESTINATION \
-  -Xswiftc -DVISOR_PROBE_ROUTER_IS_ACTIVE \
-  -Xswiftc -DVISOR_PROBE_ROUTER_SELECTION_SOURCE_SETTER \
-  -Xswiftc -DVISOR_PROBE_ROUTER_SELECTION_CHANNEL
+  -DVISOR_PROBE_LAZY_VIEW_MODEL \
+  -DVISOR_PROBE_FIELD_NAME \
+  -DVISOR_PROBE_FIELD_IDENTITY \
+  -DVISOR_PROBE_FIELD_ELIGIBILITY \
+  -DVISOR_PROBE_ERASED_READ \
+  -DVISOR_PROBE_SHEET_SETTER \
+  -DVISOR_PROBE_FULL_SCREEN_SETTER \
+  -DVISOR_PROBE_ROUTER_LEVEL \
+  -DVISOR_PROBE_ROUTER_ROOT_DESTINATION \
+  -DVISOR_PROBE_ROUTER_IS_ACTIVE \
+  -DVISOR_PROBE_ROUTER_SELECTION_SOURCE_SETTER \
+  -DVISOR_PROBE_ROUTER_SELECTION_CHANNEL
 
 verify_inaccessible state internal
 verify_inaccessible name
@@ -102,8 +153,8 @@ verify_inaccessible selectedRootChannel private
 run_rejected_batch \
   RootGatewayAccessControlProbe \
   "erased gateway metadata probes" \
-  -Xswiftc -DVISOR_PROBE_ERASED_NAME \
-  -Xswiftc -DVISOR_PROBE_ERASED_IDENTITY
+  -DVISOR_PROBE_ERASED_NAME \
+  -DVISOR_PROBE_ERASED_IDENTITY
 
 verify_inaccessible name
 verify_inaccessible identity
@@ -111,12 +162,12 @@ verify_inaccessible identity
 run_rejected_batch \
   RootObservationAccessControlProbe \
   "observation lifecycle access-control probes" \
-  -Xswiftc -DVISOR_PROBE_VISITOR_INIT \
-  -Xswiftc -DVISOR_PROBE_SESSION \
-  -Xswiftc -DVISOR_PROBE_LANE \
-  -Xswiftc -DVISOR_PROBE_RECIPE \
-  -Xswiftc -DVISOR_PROBE_SOURCE_IDENTITY \
-  -Xswiftc -DVISOR_PROBE_RECIPE_FACTORY
+  -DVISOR_PROBE_VISITOR_INIT \
+  -DVISOR_PROBE_SESSION \
+  -DVISOR_PROBE_LANE \
+  -DVISOR_PROBE_RECIPE \
+  -DVISOR_PROBE_SOURCE_IDENTITY \
+  -DVISOR_PROBE_RECIPE_FACTORY
 
 verify_inaccessible _ObservationRecipeVisitor
 verify_hidden_type _ObservationSession
@@ -128,11 +179,11 @@ verify_inaccessible _visorMakeObservationRecipes
 run_rejected_batch \
   RootGatewayAccessControlProbe \
   "ViewModel finality, binding payload and conditional declaration contracts" \
-  -Xswiftc -DVISOR_PROBE_BINDING_PAYLOAD \
-  -Xswiftc -DVISOR_PROBE_CONDITIONAL_BINDING_ACTION \
-  -Xswiftc -DVISOR_PROBE_NON_FINAL_MODEL \
-  -Xswiftc -DVISOR_PROBE_OPEN_MODEL \
-  -Xswiftc -DVISOR_PROBE_MODEL_SUBCLASS
+  -DVISOR_PROBE_BINDING_PAYLOAD \
+  -DVISOR_PROBE_CONDITIONAL_BINDING_ACTION \
+  -DVISOR_PROBE_NON_FINAL_MODEL \
+  -DVISOR_PROBE_OPEN_MODEL \
+  -DVISOR_PROBE_MODEL_SUBCLASS
 
 case "$probe_output" in
   *"@ViewModel requires a final class; share behaviour through composition instead of inheritance"*) ;;
@@ -159,10 +210,10 @@ echo "Root gateway metadata and observation lifecycle controls remain package-in
 run_rejected_batch \
   RootGatewayAccessControlProbe \
   "action-only and computed binding contracts" \
-  -Xswiftc -DVISOR_PROBE_PROJECTION_UPDATE \
-  -Xswiftc -DVISOR_PROBE_PROJECTION_SETTER \
-  -Xswiftc -DVISOR_PROBE_PROJECTION_PAYLOAD \
-  -Xswiftc -DVISOR_PROBE_V12_BINDING_NAMESPACE
+  -DVISOR_PROBE_PROJECTION_UPDATE \
+  -DVISOR_PROBE_PROJECTION_SETTER \
+  -DVISOR_PROBE_PROJECTION_PAYLOAD \
+  -DVISOR_PROBE_V12_BINDING_NAMESPACE
 
 verify_get_only isDisabled
 case "$probe_output" in
@@ -187,7 +238,7 @@ echo "Only annotated properties expose bindings; computed properties retain thei
 run_rejected_batch \
   RootGatewayAccessControlProbe \
   "synchronous action completion contracts" \
-  -Xswiftc -DVISOR_PROBE_ACTION_HANDLER
+  -DVISOR_PROBE_ACTION_HANDLER
 
 for rejected_model in LegacyAsyncHandler LegacyVoidHandler AsyncCompletionHandler
 do
