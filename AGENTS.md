@@ -8,6 +8,8 @@
 - `Sources/VISORTesting`: observation test support.
 - `Sources/VISORTestDoubles`: generated stubs and spies.
 - `Sources/VISORMacros`: macros shared by the products above.
+- `Sources/VISORLintRules`: portable checks for source that uses VISOR.
+- `Sources/VISORLint` and `Plugins/VISORLintPlugin`: command-line and package entry points.
 - `Tests/<Target>Tests`: root tests.
 - `Tests/Fixtures/V11Root*ExternalProof`: downstream API-boundary tests.
 - `Sources/VISOR/VISOR.docc`: architecture and behavioural documentation.
@@ -16,7 +18,8 @@
 ## Rules
 
 - Use Australian English in text and code you touch.
-- Preserve the four-product dependency boundaries.
+- Preserve the four library dependency boundaries. Keep the lint tools in separate targets.
+- Add a passing and a failing example in `Tests/VISORLintTests` for each new source check.
 - Test public macro and access-level changes through the relevant external
   fixture as well as root tests.
 - Use SwiftPM's normal `.build` directory and Xcode's default DerivedData.

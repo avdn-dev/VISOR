@@ -31,7 +31,7 @@ than imposing a global actor.
 
 ## Products
 
-VISOR has four deliberately separate products and no umbrella product:
+VISOR has four library products:
 
 | Product | Use |
 |---|---|
@@ -70,6 +70,52 @@ Declare only the products each target imports. A feature that owns a source-back
   ]
 )
 ```
+
+## Check VISOR source usage
+
+Run the command plugin from a package that declares VISOR as a dependency:
+
+```sh
+swift package visor-lint
+```
+
+The command checks the Swift source and test targets in that package. To select
+individual Swift files or directories, pass their paths after the command.
+Paths are relative to the consuming package. To check Xcode sources or run the
+checker from CI, build the same executable from the selected VISOR checkout:
+
+```sh
+swift run --package-path /path/to/VISOR visor-lint /path/to/App /path/to/AppTests
+```
+
+The executable prints the file, line, column, and rule ID for each error. Exit
+status 0 means the check passed, 1 means it found violations, and 2 means it
+could not check the inputs. The plugin reports errors to SwiftPM. Both tools
+read source without changing it.
+
+| Rule ID | The checker reports |
+|---|---|
+| `recursive-state-binding` | A single bound action case writes its own generated binding in the handler |
+| `effect-waits-for-itself` | An effect operation directly awaits `finish()` on the same retained owner |
+| `routed-factory-without-router` | A visibly routed factory calls the parameterless `makeViewModel()` |
+| `unstable-observation-source` | A source getter returns a newly constructed constant or channel source |
+| `temporary-effect-owner` | A newly constructed effect owner immediately submits work |
+| `strong-effect-owner` | An owner-aware effect closure explicitly retains the model through `self` |
+| `unstable-modal-identity` | A modal destination's ID getter creates a fresh UUID on each read |
+| `task-in-action-handler` | A model action handler directly starts an unstructured task |
+| `manual-model-observation` | A model method directly calls `withObservationTracking` |
+| `unguarded-lazy-bindings` | A lazy view constructs bindings inside its rendering code |
+
+Pass `--warn-discarded-completion` to either tool to also report an observed
+test that explicitly drops the action completion inside a closure-based
+`perform`. This warning lets the test author decide whether to wait for the
+outcome. Warnings alone produce exit status 0.
+
+Checks use SwiftSyntax on each authored file. They recognise direct imports,
+declarations, calls, and simple local constants. Type aliases, re-exported
+imports, declarations in other files, and calls through helpers can require
+compiler information or review. Keep running the compiler and tests alongside
+the checker. The executable and plugin are build-time tools.
 
 ## Quick start
 

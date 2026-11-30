@@ -62,6 +62,8 @@ run_style_check() {
       --lint \
       --paths \
       Package.swift \
+      Plugins \
+      Tests/VISORLintTests \
       Sources \
       Tests/VISORMacroTests \
       Tests/VISORObservationTests \
@@ -93,6 +95,8 @@ run_root_tests() {
 
 run_api_contracts() {
   pin_swift_syntax "Gateway" --package-path Tests/Fixtures/V11RootGatewayExternalProof
+  run_stage "Downstream VISOR lint command" \
+    sh Tests/Fixtures/V11RootGatewayExternalProof/verify-lint-plugin.sh
   run_stage "Gateway access-control contracts" \
     sh Tests/Fixtures/V11RootGatewayExternalProof/verify-access-control.sh
   pin_swift_syntax "Testing" --package-path Tests/Fixtures/V11RootTestingExternalProof

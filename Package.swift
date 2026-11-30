@@ -14,6 +14,8 @@ let package = Package(
     .visionOS(.v2),
   ],
   products: [
+    .executable(name: "visor-lint", targets: ["VISORLint"]),
+    .plugin(name: "VISORLintPlugin", targets: ["VISORLintPlugin"]),
     .library(
       name: "VISORObservation",
       targets: ["VISORObservation"],
@@ -37,6 +39,20 @@ let package = Package(
     .package(url: "https://github.com/swiftlang/swift-docc-plugin", from: "1.4.3"),
   ],
   targets: [
+    .target(
+      name: "VISORLintRules",
+      dependencies: [
+        .product(name: "SwiftParser", package: "swift-syntax"),
+        .product(name: "SwiftSyntax", package: "swift-syntax"),
+      ],
+    ),
+    .executableTarget(name: "VISORLint", dependencies: ["VISORLintRules"]),
+    .plugin(
+      name: "VISORLintPlugin",
+      capability: .command(intent: .custom(verb: "visor-lint", description: "Check VISOR source usage")),
+      dependencies: ["VISORLint"],
+    ),
+    .testTarget(name: "VISORLintTests", dependencies: ["VISORLintRules"]),
     .target(
       name: "VISORObservation",
       dependencies: ["VISORMacros"],
