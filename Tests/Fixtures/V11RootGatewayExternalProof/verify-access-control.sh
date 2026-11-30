@@ -176,19 +176,37 @@ verify_hidden_type _ObservationRecipe
 verify_inaccessible _visorIdentity
 verify_inaccessible _visorMakeObservationRecipes
 
+# The finality diagnostic does not name its class, so each rejected class has
+# its own run.
+verify_requires_final() {
+  description=$1
+
+  case "$probe_output" in
+    *"@ViewModel requires a final class; share behaviour through composition instead of inheritance"*) ;;
+    *) report_missing_diagnostic "$description" ;;
+  esac
+}
+
 run_rejected_batch \
   RootGatewayAccessControlProbe \
-  "ViewModel finality, binding payload and conditional declaration contracts" \
+  "the non-final ViewModel contract" \
+  -DVISOR_PROBE_NON_FINAL_MODEL
+
+verify_requires_final "non-final ViewModel"
+
+run_rejected_batch \
+  RootGatewayAccessControlProbe \
+  "the open ViewModel contract" \
+  -DVISOR_PROBE_OPEN_MODEL
+
+verify_requires_final "open ViewModel"
+
+run_rejected_batch \
+  RootGatewayAccessControlProbe \
+  "ViewModel subclass, binding payload and conditional declaration contracts" \
   -DVISOR_PROBE_BINDING_PAYLOAD \
   -DVISOR_PROBE_CONDITIONAL_BINDING_ACTION \
-  -DVISOR_PROBE_NON_FINAL_MODEL \
-  -DVISOR_PROBE_OPEN_MODEL \
   -DVISOR_PROBE_MODEL_SUBCLASS
-
-case "$probe_output" in
-  *"@ViewModel requires a final class; share behaviour through composition instead of inheritance"*) ;;
-  *) report_missing_diagnostic "non-final ViewModel" ;;
-esac
 
 case "$probe_output" in
   *"inheritance from a final class 'NonisolatedBindingViewModel'"*) ;;

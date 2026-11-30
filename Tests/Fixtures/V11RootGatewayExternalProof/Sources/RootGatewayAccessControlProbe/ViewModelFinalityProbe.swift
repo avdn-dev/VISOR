@@ -3,10 +3,11 @@ import RootGatewayModelsNonisolated
 import VISOR
 
 #if VISOR_PROBE_NON_FINAL_MODEL
+/// Left non-final, so its module could subclass it; `@ViewModel` must reject that.
 @MainActor
 @Observable
 @ViewModel
-final class NonFinalViewModel {
+class NonFinalViewModel {
   final class State { }
 }
 #endif
