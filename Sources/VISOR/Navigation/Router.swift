@@ -228,7 +228,7 @@ public final class Router<Scene: NavigationScene> {
       if let newValue {
         treeContext.rootDestinations.require(newValue)
       }
-      guard selectedRootChannel.source.currentSnapshot() != newValue else {
+      guard shouldNotifyObservers(selectedRootChannel.source.currentSnapshot(), newValue) else {
         selectedRootChannel.publish(newValue)
         return
       }
