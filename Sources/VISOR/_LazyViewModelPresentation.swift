@@ -73,16 +73,36 @@ public final class _LazyViewModelPresentation<VM: ViewModel>: _LazyViewModelStat
     return model
   }
 
+  /// The bindings for the owner's current observation generation. One value
+  /// serves the whole generation, so views that store it or its bindings
+  /// compare as unchanged; a new generation gets a new value, and the old one
+  /// keeps rejecting writes.
   package func readyBindings(for model: VM) -> ViewModelBindings<VM> {
     let owner = owner
     let generation = owner?._visorGenerationCount
-    return model.bindings._visorGuarded { [weak owner, weak model] in
+    if
+      let cached = generationBindings, cached.model === model, cached.owner === owner,
+      cached.generation == generation
+    {
+      return cached.bindings
+    }
+    let bindings = model.bindings._visorGuarded { [weak owner, weak model] in
       guard let owner, let model, owner._visorGenerationCount == generation else { return false }
       return owner._visorCanExposeContent(for: model, isEnabled: true)
     }
+    generationBindings = GenerationBindings(model: model, owner: owner, generation: generation, bindings: bindings)
+    return bindings
   }
 
   // MARK: Private
 
+  private struct GenerationBindings {
+    weak var model: VM?
+    weak var owner: _ViewModelObservationOwner<VM>?
+    let generation: Int?
+    let bindings: ViewModelBindings<VM>
+  }
+
   @ObservationIgnored private var actionSender: ViewModelActionSender<VM>?
+  @ObservationIgnored private var generationBindings: GenerationBindings?
 }

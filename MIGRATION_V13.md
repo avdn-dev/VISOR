@@ -206,9 +206,11 @@ func readyContent(
 }
 ```
 
-These bindings share the model's binding root and preserve transactions, but
-reject writes after their observation generation ends, including after a later
-generation becomes ready. Use the newly supplied bindings after resumption.
+These bindings read the model's State and preserve transactions, but reject
+writes after their observation generation ends, including after a later
+generation becomes ready. One value serves a whole generation, so SwiftUI can
+skip a view that stores it when only its parent changed. Use the newly supplied
+bindings after resumption.
 
 Integration that needs additional model presentation APIs can request an explicit
 `viewModel: SettingsViewModel` parameter alongside `state`. That parameter is

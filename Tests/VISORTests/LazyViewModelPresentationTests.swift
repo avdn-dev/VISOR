@@ -49,6 +49,79 @@ private final class PresentationModel {
 @MainActor
 struct LazyViewModelPresentationTests {
 
+  @Test(.timeLimit(.minutes(1)))
+  func `Ready bindings stay one value for a generation and are replaced with its owner`() async throws {
+    // Given
+    let channel = ObservationChannel("Library")
+    let preparation = ControllableOperation<Void, Never>()
+    let model = PresentationModel(source: channel.source, preparation: preparation)
+    let presentation = _LazyViewModelPresentation<PresentationModel>()
+    _ = presentation.prepare(factory: PresentationModel.Factory { model }, router: nil)
+    let firstReady = TestEventCounter()
+    let firstOwner = _ViewModelObservationOwner<PresentationModel>(_visorDidBecomeReady: { firstReady.record() })
+    presentation.owner = firstOwner
+    let firstRoot = Task { await firstOwner._visorRun(viewModel: model) }
+    try await preparation.waitUntilStarted()
+    preparation.resolveAllInvocations(with: .success(()))
+    try await firstReady.wait()
+
+    // When
+    let first = presentation.readyBindings(for: model)
+    let repeated = presentation.readyBindings(for: model)
+    first.enabled.wrappedValue = true
+
+    // Then
+    #expect(first._visorStorage === repeated._visorStorage)
+    #expect(model.state.enabled)
+
+    // When - a replacement owner reaches the generation count the first owner had
+    firstRoot.cancel()
+    await firstRoot.value
+    let secondReady = TestEventCounter()
+    let secondOwner = _ViewModelObservationOwner<PresentationModel>(_visorDidBecomeReady: { secondReady.record() })
+    presentation.owner = secondOwner
+    let secondRoot = Task { await secondOwner._visorRun(viewModel: model) }
+    defer { secondRoot.cancel() }
+    try await preparation.waitUntilStarted(count: 2)
+    preparation.resolveAllInvocations(with: .success(()))
+    try await secondReady.wait()
+    let second = presentation.readyBindings(for: model)
+    second.enabled.wrappedValue = false
+
+    // Then
+    #expect(secondOwner._visorGenerationCount == firstOwner._visorGenerationCount)
+    #expect(second._visorStorage !== first._visorStorage)
+    #expect(!model.state.enabled)
+
+    // When - the first owner's bindings are written after the replacement
+    first.enabled.wrappedValue = true
+
+    // Then
+    #expect(!model.state.enabled)
+  }
+
+  @Test
+  func `Guarded bindings outlive their model without retaining it`() throws {
+    // Given
+    var model: PresentationModel? = PresentationModel(
+      source: ObservationChannel("Library").source,
+      preparation: ControllableOperation<Void, Never>(),
+    )
+    weak let retainedModel = model
+    let binding = try #require(model?.bindings._visorGuarded { true }).enabled
+    binding.wrappedValue = true
+    let valueBeforeRelease = binding.wrappedValue
+
+    // When
+    model = nil
+    binding.wrappedValue = false
+
+    // Then
+    #expect(valueBeforeRelease)
+    #expect(retainedModel == nil)
+    #expect(binding.wrappedValue)
+  }
+
   @Test
   func `Retaining an action sender does not retain its presentation`() {
     // Given

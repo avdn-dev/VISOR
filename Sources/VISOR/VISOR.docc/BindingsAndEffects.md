@@ -145,9 +145,11 @@ values or dispatch initial actions.
 
 Both synthesised and authored initialisers work without connection hooks or
 factory preparation. `@LazyViewModel` supplies bindings through an explicit
-`readyContent(state:bindings:)` parameter. They share the retained binding root
-and add a write guard for the current observation generation, preserving SwiftUI
-transactions. After pause, failure or removal, retained bindings reject writes;
+`readyContent(state:bindings:)` parameter. They share the model's State and add
+a write guard for the current observation generation, preserving SwiftUI
+transactions. One value serves a whole generation, so SwiftUI can skip a view
+that stores the bindings, or one binding from them, when only its parent
+changed. After pause, failure or removal, retained bindings reject writes;
 a later ready generation supplies fresh bindings. Do not construct
 `ViewModelBindings(model)` in a view body to bypass this guard.
 

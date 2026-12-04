@@ -21,37 +21,32 @@ public struct ViewModelBindings<Model: ViewModel> {
     _visorStorage = _ViewModelBindingStorage(model)
   }
 
+  private init(storage: _ViewModelBindingStorage<Model>) {
+    _visorStorage = storage
+  }
+
   // MARK: Public
 
   public subscript<Value>(
     dynamicMember selection: KeyPath<Model._VISORBindingSelectors, _ViewModelBinding<Model, Value>>
   ) -> Binding<Value> {
-    let binding = Bindable(_visorStorage)[selection]
-    guard let writeGuard else { return binding }
-    return Binding(
-      get: { binding.wrappedValue },
-      set: { value, transaction in
-        guard writeGuard() else { return }
-        binding.transaction(transaction).wrappedValue = value
-      },
-    )
+    // Key-path-backed, so SwiftUI can compare the binding across view updates.
+    Bindable(_visorStorage)[selection]
   }
 
   // MARK: Package
 
+  /// Returns bindings over a new root whose writes also need `canWrite`. The
+  /// guard lives in the root, so the bindings stay comparable; keep the result
+  /// while the guard still applies instead of making one per view update.
   package func _visorGuarded(_ canWrite: @escaping @MainActor () -> Bool) -> Self {
-    var bindings = self
-    bindings.writeGuard = canWrite
-    return bindings
+    Self(storage: _visorStorage.guarded(by: canWrite))
   }
 
   // MARK: Internal
 
   let _visorStorage: _ViewModelBindingStorage<Model>
 
-  // MARK: Private
-
-  private var writeGuard: (@MainActor () -> Bool)?
 }
 
 // MARK: - _ViewModelBinding
@@ -102,6 +97,13 @@ final class _ViewModelBindingStorage<Model: ViewModel>: Observable {
   init(_ model: Model) {
     state = model.state
     owner = model
+    canWrite = nil
+  }
+
+  private init(state: Model.State, owner: Model?, canWrite: @escaping @MainActor () -> Bool) {
+    self.state = state
+    self.owner = owner
+    self.canWrite = canWrite
   }
 
   // MARK: Internal
@@ -113,13 +115,18 @@ final class _ViewModelBindingStorage<Model: ViewModel>: Observable {
       Model._visorBindingSelectors[keyPath: selection].read(from: state)
     }
     set {
-      guard let owner else { return }
+      guard let owner, canWrite?() ?? true else { return }
       Model._visorBindingSelectors[keyPath: selection].write(newValue, to: owner)
     }
+  }
+
+  func guarded(by canWrite: @escaping @MainActor () -> Bool) -> _ViewModelBindingStorage {
+    _ViewModelBindingStorage(state: state, owner: owner, canWrite: canWrite)
   }
 
   // MARK: Private
 
   private let state: Model.State
   private weak var owner: Model?
+  private let canWrite: (@MainActor () -> Bool)?
 }
