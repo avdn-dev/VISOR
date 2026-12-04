@@ -1485,6 +1485,52 @@ struct ViewModelObservationOwnerTests {
     #expect(service.activeObservationCountForProof == 0)
   }
 
+  @Test(.timeLimit(.minutes(1)))
+  @MainActor
+  func `A model without sources becomes ready again after each pause`() async throws {
+    let viewModel = OwnerEmptyViewModel()
+    let ready = TestEventCounter()
+    let stopped = TestEventCounter()
+    let owner = _ViewModelObservationOwner<OwnerEmptyViewModel>(
+      _visorDidBecomeReady: { ready.record() },
+      _visorDidStopGeneration: { stopped.record() },
+    )
+
+    let hostLifetime = Task { @MainActor in
+      await owner._visorRun(
+        viewModel: viewModel
+      )
+    }
+    try await ready.wait(untilEventCount: 1)
+
+    owner._visorSetEnabled(false)
+    try await stopped.wait(untilEventCount: 1)
+    #expect(!owner._visorCanExposeContent(
+      for: viewModel,
+      isEnabled: true,
+    ))
+
+    owner._visorSetEnabled(true)
+    try await ready.wait(untilEventCount: 2)
+    #expect(owner._visorCanExposeContent(
+      for: viewModel,
+      isEnabled: true,
+    ))
+    #expect(owner._visorGenerationCount == 2)
+
+    owner._visorSetEnabled(false)
+    owner._visorSetEnabled(true)
+    try await ready.wait(untilEventCount: 3)
+    #expect(owner._visorCanExposeContent(
+      for: viewModel,
+      isEnabled: true,
+    ))
+    #expect(owner._visorGenerationCount == 3)
+
+    hostLifetime.cancel()
+    await hostLifetime.value
+  }
+
   @Test
   @MainActor
   func `Latest disabled request wins rapid false-true-false churn`() async throws {

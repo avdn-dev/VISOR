@@ -376,7 +376,7 @@ package final class _ViewModelObservationOwner<VM: ViewModel> {
         generation?.id == generationID,
         desiredIsEnabled,
         activationEpoch == generationActivationEpoch,
-        !session._visorIsStopping
+        !session._visorHasBegunTeardown
       else {
         throw CancellationError()
       }
@@ -386,8 +386,9 @@ package final class _ViewModelObservationOwner<VM: ViewModel> {
 
       // Scene-policy requests and terminal failures wake the same owner loop.
       // Ignore a stale/coalesced wake while this generation remains healthy;
-      // only its synchronous stopping state authorises bounded teardown.
-      while !session._visorIsStopping {
+      // only a begun teardown authorises leaving it. That teardown may already
+      // have joined by the time this loop wakes.
+      while !session._visorHasBegunTeardown {
         guard await requests.wait() else {
           throw CancellationError()
         }

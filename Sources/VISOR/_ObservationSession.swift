@@ -691,6 +691,16 @@ package final class _ObservationSession {
     return false
   }
 
+  /// Whether a stop has been requested, including once it has joined. A
+  /// session with nothing to join reaches `.stopped` before its owner next
+  /// runs, so an owner deciding whether to keep a generation asks this.
+  package var _visorHasBegunTeardown: Bool {
+    switch lifecycle {
+    case .stopping, .stopped: true
+    case .idle, .starting, .ready, .paused: false
+    }
+  }
+
   package func _visorWhenStopped(
     _ callback: @escaping @MainActor @Sendable () -> Void
   ) {
