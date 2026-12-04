@@ -227,9 +227,10 @@ queues actions for later.
 `Model.ActionSender`. Pass it to content views as an ordinary input in place of
 an `onAction` closure. `{ send($0) }` captures the view that wrote it, so it
 changes whenever any of that view's inputs does; SwiftUI compares the sender by
-identity, so a view that stores it compares as unchanged. Previews create one
-with `Model.ActionSender { _ in nil }`. `{ send($0) }` still works where a Void
-action closure is required.
+identity, so a view that stores it compares as unchanged. Previews pass
+`send: .init { _ in nil }`: `#Preview` cannot see members that `@ViewModel`
+generates, so `Model.ActionSender` does not resolve there. `{ send($0) }` still
+works where a Void action closure is required.
 
 `@ViewModel` generates the `ActionSender` alias beside `Factory`. Rename a
 nested type or alias of that name in a view model.
