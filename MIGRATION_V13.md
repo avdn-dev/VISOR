@@ -160,7 +160,7 @@ Replace `var content: some View` with a method taking explicit nonoptional State
 @LazyViewModel(LibraryViewModel.self)
 struct LibraryView: View {
   func readyContent(state: LibraryViewModel.State) -> some View {
-    LibraryContent(state: state, onAction: { send($0) })
+    LibraryContent(state: state, send: send)
   }
 }
 ```
@@ -219,7 +219,18 @@ view-specific dependencies in the owning view.
 
 `send(_:)` accepts actions only while the current owner is ready. It returns the
 accepted handler's `ActionCompletion`, or `nil` for rejected dispatch. It never
-queues actions for later. Use `{ send($0) }` for a Void action closure.
+queues actions for later.
+
+`send` is the presentation's one `ViewModelActionSender`, also named
+`Model.ActionSender`. Pass it to content views as an ordinary input in place of
+an `onAction` closure. `{ send($0) }` captures the view that wrote it, so it
+changes whenever any of that view's inputs does; SwiftUI compares the sender by
+identity, so a view that stores it compares as unchanged. Previews create one
+with `Model.ActionSender { _ in nil }`. `{ send($0) }` still works where a Void
+action closure is required.
+
+`@ViewModel` generates the `ActionSender` alias beside `Factory`. Rename a
+nested type or alias of that name in a view model.
 
 Await an accepted action with `await send(.save)?.wait()`. Rejected dispatch is
 not an accepted no-op; check the optional completion when admission matters.

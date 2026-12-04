@@ -21,7 +21,7 @@ import SwiftUI
 ///   }
 ///
 ///   func readyContent(state: LibraryViewModel.State) -> some View {
-///     LibraryContent(state: state, onAction: { send($0) })
+///     LibraryContent(state: state, send: send)
 ///   }
 /// }
 /// ```

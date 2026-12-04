@@ -54,7 +54,7 @@ struct LazyViewModelPresentationTests {
     // Given
     var presentation: _LazyViewModelPresentation<PresentationModel>? = _LazyViewModelPresentation()
     let retainedPresentation = { [weak presentation] in presentation }
-    let sender = presentation?._visorSender(observationPolicy: .alwaysObserving, scenePhase: .active)
+    let sender = presentation?._visorActionSender
 
     // When
     presentation = nil
@@ -85,7 +85,7 @@ struct LazyViewModelPresentationTests {
 
     // When
     let initialState = presentation._visorState(observationPolicy: .alwaysObserving, scenePhase: .active)
-    let initialAction = presentation._visorSend(.enabledChanged(true), observationPolicy: .alwaysObserving, scenePhase: .active)
+    let initialAction = presentation._visorActionSender(.enabledChanged(true))
 
     // Then
     #expect(initialState == nil)
@@ -103,13 +103,13 @@ struct LazyViewModelPresentationTests {
     // Then
     #expect(creations == 1)
     #expect(presentation._visorState(observationPolicy: .alwaysObserving, scenePhase: .active) == nil)
-    #expect(presentation._visorSend(.enabledChanged(true), observationPolicy: .alwaysObserving, scenePhase: .active) == nil)
+    #expect(presentation._visorActionSender(.enabledChanged(true)) == nil)
     #expect(!model.state.enabled)
 
     // When
     preparation.resolveAllInvocations(with: .success(()))
     try await ready.wait()
-    let completion = presentation._visorSend(.enabledChanged(true), observationPolicy: .alwaysObserving, scenePhase: .active)
+    let completion = presentation._visorActionSender(.enabledChanged(true))
     await completion?.wait()
     let oldBindings = presentation.readyBindings(for: model)
 
@@ -119,10 +119,19 @@ struct LazyViewModelPresentationTests {
     #expect(model.state.enabled)
     #expect(presentation._visorState(observationPolicy: .pauseWhenInactive, scenePhase: .inactive) == nil)
 
+    // When - the policy pauses content before the owner has been told
+    presentation._visorPolicyIsEnabled = false
+    let policyPausedAction = presentation._visorActionSender(.enabledChanged(false))
+    presentation._visorPolicyIsEnabled = true
+
+    // Then
+    #expect(policyPausedAction == nil)
+    #expect(model.state.enabled)
+
     // When
     owner._visorSetEnabled(false)
     oldBindings.enabled.wrappedValue = false
-    let pausedAction = presentation._visorSend(.enabledChanged(false), observationPolicy: .alwaysObserving, scenePhase: .active)
+    let pausedAction = presentation._visorActionSender(.enabledChanged(false))
 
     // Then
     #expect(pausedAction == nil)
@@ -157,7 +166,7 @@ struct LazyViewModelPresentationTests {
     // Then
     #expect(!model.state.enabled)
     #expect(presentation._visorState(observationPolicy: .alwaysObserving, scenePhase: .active) == nil)
-    #expect(presentation._visorSend(.enabledChanged(true), observationPolicy: .alwaysObserving, scenePhase: .active) == nil)
+    #expect(presentation._visorActionSender(.enabledChanged(true)) == nil)
   }
 
   @Test(.timeLimit(.minutes(1)))
@@ -189,7 +198,7 @@ struct LazyViewModelPresentationTests {
 
     // Then
     #expect(presentation._visorState(observationPolicy: .alwaysObserving, scenePhase: .active) == nil)
-    #expect(presentation._visorSend(.enabledChanged(true), observationPolicy: .alwaysObserving, scenePhase: .active) == nil)
+    #expect(presentation._visorActionSender(.enabledChanged(true)) == nil)
     #expect(!model.state.enabled)
     #expect(owner._visorFailure != nil)
 
@@ -250,7 +259,7 @@ struct LazyViewModelPresentationTests {
     // Then
     #expect(presentation.owner === replacementOwner)
     #expect(presentation._visorState(observationPolicy: .alwaysObserving, scenePhase: .active)?.title == "Tracking")
-    #expect(presentation._visorSend(.enabledChanged(true), observationPolicy: .alwaysObserving, scenePhase: .active) != nil)
+    #expect(presentation._visorActionSender(.enabledChanged(true)) != nil)
     #expect(model.state.enabled)
     #expect(originalOwner._visorGenerationCount == 1)
     #expect(replacementOwner._visorGenerationCount == 1)
@@ -473,7 +482,7 @@ extension LazyViewModelPresentationTests {
     // Then
     #expect(presentation.owner === originalOwner)
     #expect(presentation._visorState(observationPolicy: .alwaysObserving, scenePhase: .active)?.title == "Tracking")
-    #expect(presentation._visorSend(.enabledChanged(true), observationPolicy: .alwaysObserving, scenePhase: .active) != nil)
+    #expect(presentation._visorActionSender(.enabledChanged(true)) != nil)
     #expect(model.state.enabled)
     #expect(presentation.model === model)
     #expect(creations == 1)
@@ -488,7 +497,7 @@ extension LazyViewModelPresentationTests {
     #expect(rejectedOwner._visorFailure == .duplicateOwner)
     #expect(presentation.owner === originalOwner)
     #expect(presentation._visorState(observationPolicy: .alwaysObserving, scenePhase: .active)?.title == "Tracking")
-    #expect(presentation._visorSend(.enabledChanged(false), observationPolicy: .alwaysObserving, scenePhase: .active) != nil)
+    #expect(presentation._visorActionSender(.enabledChanged(false)) != nil)
     #expect(!model.state.enabled)
     #expect(creations == 1)
     #expect(originalOwner._visorGenerationCount == 1)

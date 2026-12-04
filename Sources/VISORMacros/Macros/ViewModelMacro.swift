@@ -802,6 +802,8 @@ public struct ViewModelMacro: MemberMacro, MemberAttributeMacro, ExtensionMacro 
       DeclSyntax(stringLiteral:
         "\(prefix)typealias Factory = ViewModelFactory<\(viewModel.name.text)>"),
       DeclSyntax(stringLiteral:
+        "\(prefix)typealias ActionSender = ViewModelActionSender<\(viewModel.name.text)>"),
+      DeclSyntax(stringLiteral:
         "\(prefix)let _visorObservationOwnership = " +
           "VISOR._ViewModelObservationOwnership()"),
     ]

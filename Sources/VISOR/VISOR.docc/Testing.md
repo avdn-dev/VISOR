@@ -271,8 +271,8 @@ extension ProfileViewModel.State {
     state: ProfileViewModel.State(
       previewName: "Alice",
       previewEmail: "alice@example.com"),
-    onAction: { _ in })
+    send: .init { _ in nil })
 }
 ```
 
-Content views receive State and action closures as plain inputs. Reserve generated doubles for preview or test code that intentionally exercises the integration-owning ViewModel or service boundary.
+Content views receive State and the action sender as plain inputs. Reserve generated doubles for preview or test code that intentionally exercises the integration-owning ViewModel or service boundary.

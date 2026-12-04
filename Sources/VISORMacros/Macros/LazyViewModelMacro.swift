@@ -112,8 +112,8 @@ public struct LazyViewModelMacro: MemberMacro {
       }
       """,
       """
-      var send: VISOR._LazyViewModelActionSender<\(raw: model)> {
-          _visorPresentation._visorSender(observationPolicy: \(raw: policy), scenePhase: _visorScenePhase)
+      var send: VISOR.ViewModelActionSender<\(raw: model)> {
+          _visorPresentation._visorActionSender
       }
       """,
       """

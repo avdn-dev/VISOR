@@ -20,7 +20,9 @@ private struct _LazyViewModelContent<VM: ViewModel, Content: View, Pending: View
     // the enclosing container as authored, so a multi-view `readyContent` is
     // arranged by its parent. A stack here would turn it into a single subview.
     // The modifiers below tolerate re-running should SwiftUI apply them per branch.
-    Group {
+    // Not observed: it only keeps the sender's readiness rule in step with this view.
+    presentation._visorPolicyIsEnabled = isEnabled
+    return Group {
       if !isEnabled {
         Color.clear
       } else if let model = presentation.readyModel(isEnabled: isEnabled) {

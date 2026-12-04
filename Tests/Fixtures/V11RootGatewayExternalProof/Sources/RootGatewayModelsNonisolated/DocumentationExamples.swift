@@ -173,7 +173,7 @@ extension DocumentationViewModel.State {
 @LazyViewModel(DocumentationViewModel.self)
 struct DocumentationScreen: View {
   func readyContent(viewModel: DocumentationViewModel) -> some View {
-    DocumentationContent(state: viewModel.state) { action in
+    DocumentationContent(state: viewModel.state, send: send) { action in
       viewModel.handle(action)
     }
   }
@@ -184,6 +184,7 @@ struct DocumentationScreen: View {
 @MainActor
 struct DocumentationContent: View {
   let state: DocumentationViewModel.State
+  let send: DocumentationViewModel.ActionSender
   let onAction: (DocumentationViewModel.Action) -> Void
 
   var body: some View {
@@ -200,7 +201,7 @@ struct DocumentationContent: View {
 
       case .loaded(let items):
         ForEach(items) { item in
-          Text(item.title)
+          DocumentationItemRow(item: item, send: send)
         }
 
       case .failure(let failure):
@@ -218,6 +219,21 @@ struct DocumentationContent: View {
       Button("Show detail") {
         onAction(.showDetail(id: "preview"))
       }
+    }
+  }
+}
+
+// MARK: - DocumentationItemRow
+
+/// Takes the sender in place of a closure, so the row compares as unchanged.
+@MainActor
+struct DocumentationItemRow: View {
+  let item: DocumentationItem
+  let send: DocumentationViewModel.ActionSender
+
+  var body: some View {
+    Button(item.title) {
+      send(.showDetail(id: String(item.id)))
     }
   }
 }
@@ -399,6 +415,7 @@ struct DocumentationContentPreviews: PreviewProvider {
         previewRevision: 42,
         previewDraft: "Preview",
       ),
+      send: .init { _ in nil },
       onAction: { _ in },
     )
   }

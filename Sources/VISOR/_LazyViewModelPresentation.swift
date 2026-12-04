@@ -15,6 +15,15 @@ public final class _LazyViewModelPresentation<VM: ViewModel>: _LazyViewModelStat
 
   // MARK: Public
 
+  /// One sender for this presentation's lifetime, so a view that stores it
+  /// never sees a changed input.
+  public var _visorActionSender: ViewModelActionSender<VM> {
+    if let actionSender { return actionSender }
+    let sender = ViewModelActionSender(presentation: self)
+    actionSender = sender
+    return sender
+  }
+
   public func _visorState(
     observationPolicy: ObservationPolicy,
     scenePhase: ScenePhase,
@@ -22,25 +31,21 @@ public final class _LazyViewModelPresentation<VM: ViewModel>: _LazyViewModelStat
     readyModel(isEnabled: observationPolicy._visorIsEnabled(in: scenePhase))?.state
   }
 
-  public func _visorSender(
-    observationPolicy: ObservationPolicy,
-    scenePhase: ScenePhase,
-  ) -> _LazyViewModelActionSender<VM> {
-    _LazyViewModelActionSender(presentation: self, observationPolicy: observationPolicy, scenePhase: scenePhase)
-  }
-
   // MARK: Package
 
   package private(set) var model: VM?
   package var owner: _ViewModelObservationOwner<VM>?
 
+  /// Whether the observation policy allows content in the current scene phase,
+  /// as last evaluated by the content view. The sender outlives view updates,
+  /// so it reads this rather than capturing a scene phase.
+  @ObservationIgnored package var _visorPolicyIsEnabled = true
+
+  /// Dispatch for the presentation's sender. It reaches the model only while
+  /// the policy allows observation and the current owner can expose content.
   @discardableResult
-  package func _visorSend(
-    _ action: VM.Action,
-    observationPolicy: ObservationPolicy,
-    scenePhase: ScenePhase,
-  ) -> ActionCompletion? {
-    readyModel(isEnabled: observationPolicy._visorIsEnabled(in: scenePhase))?.handle(action)
+  package func _visorSend(_ action: VM.Action) -> ActionCompletion? {
+    readyModel(isEnabled: _visorPolicyIsEnabled)?.handle(action)
   }
 
   package func prepare(factory: ViewModelFactory<VM>, router: AnyObject?) -> VM {
@@ -76,4 +81,8 @@ public final class _LazyViewModelPresentation<VM: ViewModel>: _LazyViewModelStat
       return owner._visorCanExposeContent(for: model, isEnabled: true)
     }
   }
+
+  // MARK: Private
+
+  @ObservationIgnored private var actionSender: ViewModelActionSender<VM>?
 }

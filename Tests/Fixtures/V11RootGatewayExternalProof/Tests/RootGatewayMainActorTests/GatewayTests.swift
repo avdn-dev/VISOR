@@ -96,6 +96,18 @@ struct RootGatewayMainActorTests {
   }
 
   @Test
+  func `A public content view stores a sender named through the model's alias across the package boundary`() {
+    // The model declares no actions, so no sender is made here: a closure over `Never` could never run.
+    let makeContent: (Int, MainActorSourceBackedViewModel.ActionSender) -> MainActorSourceBackedContent =
+      MainActorSourceBackedContent.init(revision:send:)
+    let senderType: ViewModelActionSender<MainActorSourceBackedViewModel>.Type =
+      MainActorSourceBackedViewModel.ActionSender.self
+
+    #expect(senderType == ViewModelActionSender<MainActorSourceBackedViewModel>.self)
+    #expect(type(of: makeContent) == ((Int, MainActorSourceBackedViewModel.ActionSender) -> MainActorSourceBackedContent).self)
+  }
+
+  @Test
   func `LazyViewModel accepts module-qualified type and policy expressions`() {
     let view = QualifiedLazySourceBackedView()
 

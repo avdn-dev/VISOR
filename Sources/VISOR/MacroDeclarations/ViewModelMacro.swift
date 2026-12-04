@@ -14,7 +14,8 @@
 /// entries into declarative recipes, and synthesises a stable stored `let state`
 /// and dependency initialiser when State construction is unambiguous.
 /// It also generates `ViewModel` conformance, a stable model-owned `bindings`
-/// namespace, and `typealias Factory = ViewModelFactory<ClassName>`.
+/// namespace, `typealias Factory = ViewModelFactory<ClassName>` and
+/// `typealias ActionSender = ViewModelActionSender<ClassName>`.
 ///
 /// ## Source-backed State + Action pattern
 ///

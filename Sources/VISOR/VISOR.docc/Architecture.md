@@ -57,15 +57,13 @@ final class DashboardViewModel {
 @LazyViewModel(DashboardViewModel.self)
 struct DashboardView: View {
   func readyContent(state: DashboardViewModel.State) -> some View {
-    DashboardContent(state: state) { action in
-      send(action)
-    }
+    DashboardContent(state: state, send: send)
   }
 }
 
 struct DashboardContent: View {
   let state: DashboardViewModel.State
-  let onAction: (DashboardViewModel.Action) -> Void
+  let send: DashboardViewModel.ActionSender
 
   var body: some View {
     switch state.items {
@@ -91,7 +89,7 @@ struct DashboardContent: View {
         }
 
         Button("Try Again") {
-          onAction(.refresh)
+          send(.refresh)
         }
       }
     }
@@ -102,7 +100,7 @@ struct DashboardContent: View {
   DashboardContent(
     state: DashboardViewModel.State(
       items: .loaded([Item(name: "Preview")])),
-    onAction: { _ in })
+    send: .init { _ in nil })
 }
 ```
 
@@ -142,9 +140,8 @@ When integration needs the model, a separate State parameter is unnecessary:
 
 ```swift
 func readyContent(viewModel: DashboardViewModel) -> some View {
-  DashboardContent(
-    state: viewModel.state,
-    onAction: { viewModel.handle($0) })
+  DashboardContent(state: viewModel.state, send: send)
+    .refreshable { await viewModel.handle(.refresh).wait() }
 }
 ```
 
@@ -157,7 +154,43 @@ remain feature responsibilities. Custom `pendingContent` and `failureContent`
 properties replace the default transparent preparation and generic unavailable
 views.
 
-The Content view is a pure function of State and action closures. It does not resolve factories, subscribe to services, or construct dependencies. This keeps previews and rendering tests small.
+The Content view is a pure function of State and the sender it is given. It does not resolve factories, subscribe to services, or construct dependencies. This keeps previews and rendering tests small.
+
+### Actions from rows and other descendants
+
+SwiftUI skips a view whose stored inputs compare as unchanged, and a closure
+rarely does: `{ send($0) }` captures the view that wrote it, so it changes
+whenever any of that view's inputs does, and a closure that wraps another
+closure does not compare as unchanged at all. A `ForEach` that forwards
+`onAction` therefore re-evaluates every row. Pass the generated `send` down as
+an ordinary input in place of the closure:
+
+```swift
+func readyContent(state: PaletteViewModel.State) -> some View {
+  PaletteContent(state: state, send: send)
+}
+
+struct PaletteRow: View {
+  let palette: Palette
+  let send: PaletteViewModel.ActionSender
+
+  var body: some View {
+    Button(palette.name) { send(.select(palette.id)) }
+  }
+}
+```
+
+`send` is the presentation's one ``ViewModelActionSender``. SwiftUI compares it
+by identity, so a view that stores it compares as unchanged. Wherever it is
+called from, it drops the action and returns `nil` while the model is
+unprepared, paused or torn down. Teardown callbacks that must always run keep
+the explicit model.
+
+In a preview or a rendering test, create a sender from a closure:
+
+```swift
+PaletteRow(palette: .sample, send: .init { _ in nil })
+```
 
 When an action can navigate, prefer a routed ViewModel. This keeps navigation
 decisions beside the rest of the action handling and makes them testable without
@@ -211,7 +244,8 @@ For a public ViewModel, nested State must be public enough to satisfy the genera
 For the source-backed shape, `@ViewModel` generates:
 
 1. `ViewModel` and source-backed runtime conformance;
-2. `typealias Factory = ViewModelFactory<ClassName>`;
+2. `typealias Factory = ViewModelFactory<ClassName>` and
+   `typealias ActionSender = ViewModelActionSender<ClassName>`;
 3. State Observation accessors and flat routed selectors;
 4. a stable `state` property and memberwise dependency initialiser when State construction is unambiguous;
 5. a grouped internal observation recipe for source-backed `@Bound` and `@Reaction` declarations; and

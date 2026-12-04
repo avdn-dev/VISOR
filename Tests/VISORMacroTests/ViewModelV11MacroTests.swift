@@ -46,6 +46,8 @@ struct ViewModelV11MacroTests {
 
             typealias Factory = ViewModelFactory<EmptyViewModel>
 
+            typealias ActionSender = ViewModelActionSender<EmptyViewModel>
+
             let _visorObservationOwnership = VISOR._ViewModelObservationOwnership()
 
             let state: State
@@ -135,6 +137,8 @@ struct ViewModelV11MacroTests {
           private let status: StatusService
 
             public typealias Factory = ViewModelFactory<SourceInitialisedViewModel>
+
+            public typealias ActionSender = ViewModelActionSender<SourceInitialisedViewModel>
 
             public let _visorObservationOwnership = VISOR._ViewModelObservationOwnership()
 
@@ -265,6 +269,8 @@ struct ViewModelV11MacroTests {
 
             typealias Factory = ViewModelFactory<CustomViewModel>
 
+            typealias ActionSender = ViewModelActionSender<CustomViewModel>
+
             let _visorObservationOwnership = VISOR._ViewModelObservationOwnership()
 
             @MainActor
@@ -329,6 +335,8 @@ struct ViewModelV11MacroTests {
           private let onDismiss: (() -> Void)
 
             typealias Factory = ViewModelFactory<DependencyViewModel>
+
+            typealias ActionSender = ViewModelActionSender<DependencyViewModel>
 
             let _visorObservationOwnership = VISOR._ViewModelObservationOwnership()
 
@@ -521,6 +529,8 @@ struct ViewModelV11MacroTests {
 
             typealias Factory = ViewModelFactory<EmptyViewModel>
 
+            typealias ActionSender = ViewModelActionSender<EmptyViewModel>
+
             let _visorObservationOwnership = VISOR._ViewModelObservationOwnership()
 
             @MainActor
@@ -604,6 +614,8 @@ struct ViewModelV11MacroTests {
           func statusChanged(value: Int) async {}
 
             typealias Factory = ViewModelFactory<SourceViewModel>
+
+            typealias ActionSender = ViewModelActionSender<SourceViewModel>
 
             let _visorObservationOwnership = VISOR._ViewModelObservationOwnership()
 
@@ -711,6 +723,8 @@ struct ViewModelV11MacroTests {
           deinit { recordDeinitialisation() }
 
             typealias Factory = ViewModelFactory<ExplicitDeinitViewModel>
+
+            typealias ActionSender = ViewModelActionSender<ExplicitDeinitViewModel>
 
             let _visorObservationOwnership = VISOR._ViewModelObservationOwnership()
 
@@ -1382,6 +1396,8 @@ struct ViewModelV11MacroTests {
           func handle(action: Action) {}
 
             typealias Factory = ViewModelFactory<ActionViewModel>
+
+            typealias ActionSender = ViewModelActionSender<ActionViewModel>
 
             let _visorObservationOwnership = VISOR._ViewModelObservationOwnership()
 

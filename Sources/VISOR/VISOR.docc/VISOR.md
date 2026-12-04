@@ -13,7 +13,7 @@ View  →  ViewModel  →  Interactor  →  Service
            Router
 ```
 
-- **View** owns SwiftUI integration. A `@LazyViewModel` view mounts the structured owner; a child Content view renders plain State and action closures.
+- **View** owns SwiftUI integration. A `@LazyViewModel` view mounts the structured owner; a child Content view renders plain State and sends actions through the sender it is given.
 - **ViewModel** is explicitly MainActor and owns one stable, macro-instrumented State instance. It projects service snapshots, handles user actions, and calls its Router when routed.
 - **Interactor** optionally coordinates a named use case across services.
 - **Service** owns domain or platform state under its natural isolation and publishes stable snapshots.
@@ -38,6 +38,7 @@ There is no umbrella product. Import and link only the capabilities a target use
 - <doc:Architecture>
 - ``ViewModel``
 - ``ViewModelFactory``
+- ``ViewModelActionSender``
 - ``Loadable``
 
 ### Observation
