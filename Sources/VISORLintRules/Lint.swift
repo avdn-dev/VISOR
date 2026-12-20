@@ -21,7 +21,7 @@ public struct LintFinding {
   public let message: String
 }
 
-public func lint(_ source: String, path: String = "input.swift", warnDiscardedCompletions: Bool = false) -> [LintFinding] {
+public func lint(_ source: String, path: String = "input.swift", includeIdioms: Bool = false) -> [LintFinding] {
   guard source.contains("VISOR") else { return [] }
   let tree = Parser.parse(source: source)
   let types = ImportedTypes(tree)
@@ -40,11 +40,17 @@ public func lint(_ source: String, path: String = "input.swift", warnDiscardedCo
     ))
   }
   let report: (Syntax, String, String) -> Void = { record($0, $1, $2, .error) }
-  let visitor = UsageVisitor(types: types, report: report)
+  let warn: (Syntax, String, String) -> Void = { record($0, $1, $2, .warning) }
+  let visitor = UsageVisitor(types: types, includeIdioms: includeIdioms, report: report, warn: warn)
   visitor.walk(tree)
-  checkGuidance(in: tree, report: report)
-  if warnDiscardedCompletions, types.modules.contains("VISORTesting") {
-    checkDiscardedCompletions(in: tree) { record($0, $1, $2, .warning) }
+  if types.modules.contains("VISORTesting") {
+    checkObservationTests(
+      in: tree,
+      types: types,
+      includeIdioms: includeIdioms,
+      report: report,
+      warn: warn,
+    )
   }
   return findings.sorted { ($0.line, $0.column, $0.rule) < ($1.line, $1.column, $1.rule) }
 }
@@ -55,16 +61,43 @@ final class UsageVisitor: SyntaxVisitor {
 
   // MARK: Lifecycle
 
-  init(types: ImportedTypes, report: @escaping (Syntax, String, String) -> Void) {
+  init(
+    types: ImportedTypes,
+    includeIdioms: Bool,
+    report: @escaping (Syntax, String, String) -> Void,
+    warn: @escaping (Syntax, String, String) -> Void,
+  ) {
     self.types = types
+    self.includeIdioms = includeIdioms
     self.report = report
+    self.warn = warn
     super.init(viewMode: .sourceAccurate)
   }
 
   // MARK: Internal
 
   let types: ImportedTypes
+  let includeIdioms: Bool
   let report: (Syntax, String, String) -> Void
+  let warn: (Syntax, String, String) -> Void
+
+  override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind {
+    checkLazyView(node)
+    return .visitChildren
+  }
+
+  override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind {
+    if isModel(node) {
+      checkModelGuidance(node)
+      if includeIdioms { checkModelInitialisation(node) }
+    }
+    return .visitChildren
+  }
+
+  override func visit(_ node: ForStmtSyntax) -> SyntaxVisitorContinueKind {
+    checkSourceIteration(node)
+    return .visitChildren
+  }
 
   override func visit(_ node: PatternBindingSyntax) -> SyntaxVisitorContinueKind {
     guard let expression = returnedExpression(node) else { return .visitChildren }
@@ -74,6 +107,7 @@ final class UsageVisitor: SyntaxVisitor {
   }
 
   override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+    checkEffectCapacity(node)
     guard
       let member = node.calledExpression.as(MemberAccessExprSyntax.self),
       let base = member.base
@@ -85,11 +119,23 @@ final class UsageVisitor: SyntaxVisitor {
     if method == "run" || method == "runWithContext" || method == "enqueue" {
       checkEffect(node, base: base, method: method)
     }
+    if
+      includeIdioms, method == "all", types.matches(base.words, module: "VISOR", name: "ActionCompletion"),
+      node.arguments.count == 1, let argument = node.arguments.first, argument.label == nil,
+      let array = argument.expression.as(ArrayExprSyntax.self), array.elements.count < 2
+    {
+      warn(
+        Syntax(member.declName),
+        "redundant-action-completion",
+        array.elements.isEmpty ? "Use ActionCompletion.completed for no work." : "Use the single completion directly.",
+      )
+    }
     return .visitChildren
   }
 
   override func visit(_ node: SequenceExprSyntax) -> SyntaxVisitorContinueKind {
     checkBindingRedispatch(node)
+    if includeIdioms { checkTaskReplacement(node) }
     return .visitChildren
   }
 

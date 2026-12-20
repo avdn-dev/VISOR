@@ -13,7 +13,7 @@ let package = Package(
     .macOS(.v14)
   ],
   dependencies: [
-    .package(path: "../../..")
+    .package(name: "visor", path: "../../..")
   ],
   targets: [
     .target(

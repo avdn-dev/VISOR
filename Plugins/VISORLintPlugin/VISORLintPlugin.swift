@@ -9,14 +9,13 @@ struct VISORLintPlugin: CommandPlugin {
     let tool = try context.tool(named: "VISORLint")
     let packageDirectory = context.package.directoryURL
     var batches = [[String]]()
-    let options = arguments.filter { $0 == "--warn-discarded-completion" }
-    if arguments.count == options.count {
+    if arguments.allSatisfy({ $0 == "--idioms" }) {
       for target in context.package.targets {
         guard let sourceTarget = target as? SwiftSourceModuleTarget else { continue }
         let paths = sourceTarget.sourceFiles(withSuffix: ".swift").map(\.url.path).sorted()
         // Stay below the host's argument-size limit for large targets.
         for start in stride(from: 0, to: paths.count, by: 100) {
-          batches.append(options + paths[start..<min(start + 100, paths.count)])
+          batches.append(arguments + paths[start..<min(start + 100, paths.count)])
         }
       }
     } else {

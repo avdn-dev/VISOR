@@ -65,24 +65,82 @@ struct GuidanceTests {
         }
       }
       """
-    #expect(lint(source).map(\.rule) == ["manual-model-observation", "manual-model-observation"])
+    let findings = lint(source)
+    #expect(findings.map(\.rule) == ["manual-model-observation", "manual-model-observation"])
+    #expect(findings.allSatisfy { $0.severity == .warning })
   }
 
   @Test
-  func `Lazy views use session bindings inside rendering closures`() {
+  func `Lazy views only need session bindings for the hosted model`() {
     let source = """
       import VISOR
       @VISOR.LazyViewModel(Player.self) struct Screen {
+        let other: Player
         var body: some View {
-          content.toolbar { Item(bindings: VISOR.ViewModelBindings<Player>.init(player)) }
+          content.toolbar { Item(bindings: VISOR.ViewModelBindings<Player>.init(other)) }
         }
-        func readyContent(viewModel: Player) -> some View {
-          Form { Item(bindings: ViewModelBindings(viewModel)) }
+        func readyContent(viewModel player: Player) -> some View {
+          Form {
+            Item(bindings: ViewModelBindings(player))
+            Item(bindings: VISOR.ViewModelBindings<Player>.init(player))
+            Item(bindings: player.bindings)
+            Item(bindings: other.bindings)
+            Item(bindings: ViewModelBindings(other))
+            Item(bindings: Another.ViewModelBindings(player))
+            Item(bindings: ViewModelBindings(self.other))
+            Item(bindings: ViewModelBindings(player.child))
+          }
         }
-        func prepare() { _ = ViewModelBindings(player) }
+        func prepare() { _ = ViewModelBindings(other) }
       }
       """
-    #expect(lint(source).map(\.rule) == ["unguarded-lazy-bindings", "unguarded-lazy-bindings"])
+    let findings = lint(source)
+    #expect(findings.map(\.rule) == Array(repeating: "unguarded-lazy-bindings", count: 3))
+    #expect(findings.map(\.line) == [9, 10, 11])
+    #expect(findings.allSatisfy { $0.severity == .error })
+  }
+
+  @Test
+  func `Shadowing the model in one closure leaves other uses visible`() {
+    let source = """
+      import VISOR
+      @LazyViewModel(Player.self) struct Screen {
+        func readyContent(viewModel: Player) -> some View {
+          ForEach(players) { viewModel in
+            Item(bindings: viewModel.bindings)
+            Item(bindings: ViewModelBindings(viewModel))
+          }
+          Form { [viewModel = other] in Item(bindings: viewModel.bindings) }
+          Item(bindings: ViewModelBindings(viewModel))
+          Item(bindings: viewModel.bindings)
+        }
+      }
+      """
+    let findings = lint(source, includeIdioms: true)
+    #expect(findings.map(\.rule) == ["unguarded-lazy-bindings", "unguarded-lazy-bindings"])
+    #expect(findings.map(\.line) == [9, 10])
+  }
+
+  @Test
+  func `Enabling idioms keeps the original findings and their severity`() {
+    let source = """
+      import VISOR
+      import struct _Concurrency.Task
+      import func Observation.withObservationTracking
+      @ViewModel final class Player {
+        func handle(_ action: Action) -> ActionCompletion {
+          Task { await play() }
+          withObservationTracking { read() } onChange: { refresh() }
+          return ActionCompletion.all([])
+        }
+      }
+      """
+    let standard = lint(source)
+    let extended = lint(source, includeIdioms: true)
+    #expect(standard.map(\.rule) == ["task-in-action-handler", "manual-model-observation"])
+    #expect(standard.map(\.severity) == [.error, .warning])
+    #expect(extended.map(\.rule) == standard.map(\.rule) + ["redundant-action-completion"])
+    #expect(extended.map(\.severity) == [.error, .warning, .warning])
   }
 
   @Test

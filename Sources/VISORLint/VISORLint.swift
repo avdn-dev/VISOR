@@ -14,12 +14,14 @@ struct VISORLint {
     let arguments = Array(CommandLine.arguments.dropFirst())
     if arguments == ["--help"] || arguments == ["-h"] {
       FileHandle.standardOutput
-        .write(Data("Usage: visor-lint [--warn-discarded-completion] <Swift file or directory> ...\n".utf8))
+        .write(Data("Usage: visor-lint [--idioms] <Swift file or directory> ...\n".utf8))
       return
     }
-    let warningOption = "--warn-discarded-completion"
-    let warnDiscardedCompletions = arguments.contains(warningOption)
-    let paths = arguments.filter { $0 != warningOption }
+    let includeIdioms = arguments.contains("--idioms")
+    let paths = arguments.filter { $0 != "--idioms" }
+    if let option = paths.first(where: { $0.hasPrefix("-") }) {
+      fail("Unknown option '\(option)'. Use --help for usage.")
+    }
     guard !paths.isEmpty else {
       fail("Supply at least one Swift file or directory.")
     }
@@ -28,7 +30,7 @@ struct VISORLint {
       var foundViolation = false
       for file in files {
         let source = try String(contentsOf: file, encoding: .utf8)
-        for finding in lint(source, path: file.path, warnDiscardedCompletions: warnDiscardedCompletions) {
+        for finding in lint(source, path: file.path, includeIdioms: includeIdioms) {
           let diagnostic = "\(file.path):\(finding.line):\(finding.column): \(finding.severity.rawValue): \(finding.message) [\(finding.rule)]\n"
           FileHandle.standardOutput.write(Data(diagnostic.utf8))
           if finding.severity == .error { foundViolation = true }

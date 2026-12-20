@@ -73,43 +73,86 @@ Declare only the products each target imports. A feature that owns a source-back
 
 ## Check VISOR source usage
 
-Run the command plugin from a package that declares VISOR as a dependency:
+Run the command plugin from a package that declares VISOR as a dependency.
 
 ```sh
 swift package visor-lint
 ```
 
+The default checks cover correctness and reliability. Add `--idioms` for
+additional suggestions when reviewing or refactoring code.
+
+```sh
+swift package visor-lint --idioms
+```
+
 The command checks the Swift source and test targets in that package. To select
 individual Swift files or directories, pass their paths after the command.
-Paths are relative to the consuming package. To check Xcode sources or run the
-checker from CI, build the same executable from the selected VISOR checkout:
+Paths are relative to the consuming package. For Xcode sources or CI, run the
+executable from the selected VISOR checkout.
 
 ```sh
 swift run --package-path /path/to/VISOR visor-lint /path/to/App /path/to/AppTests
 ```
 
-The executable prints the file, line, column, and rule ID for each error. Exit
-status 0 means the check passed, 1 means it found violations, and 2 means it
-could not check the inputs. The plugin reports errors to SwiftPM. Both tools
-read source without changing it.
+Both commands accept `--idioms` before the paths. The executable prints the
+file, line, column, severity and rule ID for each finding. It exits with status
+0 for a clean run or warnings alone, 1 for lint errors and 2 for invalid inputs.
+The plugin reports errors to SwiftPM. Both tools leave source files unchanged.
+
+The following **errors** fail the command in both modes.
 
 | Rule ID | The checker reports |
 |---|---|
-| `recursive-state-binding` | A single bound action case writes its own generated binding in the handler |
+| `recursive-state-binding` | A handler writes its own generated binding in a matching `switch` or `if case` branch |
 | `effect-waits-for-itself` | An effect operation directly awaits `finish()` on the same retained owner |
 | `routed-factory-without-router` | A visibly routed factory calls the parameterless `makeViewModel()` |
 | `unstable-observation-source` | A source getter returns a newly constructed constant or channel source |
-| `temporary-effect-owner` | A newly constructed effect owner immediately submits work |
+| `unretained-effect-owner` | A temporary effect owner submits work, or a new local owner only survives until its function returns the handle or completion |
 | `strong-effect-owner` | An owner-aware effect closure explicitly retains the model through `self` |
 | `unstable-modal-identity` | A modal destination's ID getter creates a fresh UUID on each read |
 | `task-in-action-handler` | A model action handler directly starts an unstructured task |
-| `manual-model-observation` | A model method directly calls `withObservationTracking` |
-| `unguarded-lazy-bindings` | A lazy view constructs bindings inside its rendering code |
+| `unguarded-lazy-bindings` | In `readyContent`, code reads `bindings` on the hosted model or constructs `ViewModelBindings` for it, bypassing the session guard |
+| `unmounted-lazy-content` | A single placeholder in a lazy view's body prevents its model from starting |
+| `readiness-deadlock` | The only direct mount of `content` requires the generated state to be ready first |
+| `invalid-effect-capacity` | A serial queue receives a zero or negative integer literal for its capacity |
+| `serial-effect-self-dependency` | An operation on an unbounded serial queue waits for a new submission to the same queue |
+| `invalid-history-capacity` | `observe` receives a nonpositive integer literal for `maximumCommitCountPerAction` |
+| `expect-before-perform-completes` | A test checks history on the same handle before its first `perform` or inside an active `perform` |
+| `nested-perform` | A test starts a second operation while the same handle is performing one |
+| `nested-observation-of-same-model` | A nested observation reuses the same model held in a visible `let` |
+| `duplicate-exact-change` | Adjacent equal literals appear in `hasExactChanges` |
 
-Pass `--warn-discarded-completion` to either tool to also report an observed
-test that explicitly drops the action completion inside a closure-based
-`perform`. This warning lets the test author decide whether to wait for the
-outcome. Warnings alone produce exit status 0.
+The following **warnings** run in both modes. Warnings do not fail the command.
+
+| Rule ID | What to review |
+|---|---|
+| `manual-model-observation` | Consider a producer-owned source with `@Bound` or `@Reaction` when a model calls `withObservationTracking` directly |
+| `prefer-declarative-observation` | Consider `@Bound` or `@Reaction` for a model loop over a declared observation source |
+| `prefer-state-binding` | Use a generated binding when a manual setter forwards its input unchanged |
+| `unjoined-action-effect` | Check whether an action should return the effect's completion when it immediately returns `.completed` |
+| `queued-state-reread` | Capture a submitted value if a later read of `self.state` in the operation could change it |
+| `stale-effect-commit` | Check for cancellation before writing state after a suspension in `runWithContext` |
+| `unbounded-snapshot-wait` | Give a test or suite a time limit when it uses `waitUntil` on an explicitly typed observation source |
+| `polling-in-observation-test` | Replace a fixed loop of `Task.yield()` calls in an observation scope with an event or completion |
+
+The **additional warnings** below only run with `--idioms`. Check that each
+suggestion preserves the intended behaviour before changing the code.
+
+| Rule ID | What to review |
+|---|---|
+| `unused-ready-content-parameter` | Remove an unused input while keeping the required state or model parameter |
+| `prefer-action-sender` | Pass the stable sender to a child when a closure only forwards its action |
+| `prefer-synthesised-initialisation` | Let the model macro assign dependencies and construct default state |
+| `prefer-effect-owner` | Consider `LatestEffect` for cancellation immediately followed by task replacement |
+| `redundant-action-completion` | Simplify `ActionCompletion.all` when its array literal has zero or one element |
+| `prefer-direct-perform` | Pass a simple action to `perform` when the operation only dispatches and joins that action |
+| `discarded-action-completion` | Check whether a test intentionally discards the observed model's action completion inside `perform`, for example to check work in progress |
+
+The observation checks follow direct statements in named `observe` closures.
+They stop inferring ordering when the handle is passed to an unknown helper.
+The exact history check compares adjacent Boolean, integer, nil and plain
+string literals. It leaves computed members and interpolations to the runtime.
 
 Checks use SwiftSyntax on each authored file. They recognise direct imports,
 declarations, calls, and simple local constants. Type aliases, re-exported

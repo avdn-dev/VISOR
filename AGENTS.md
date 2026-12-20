@@ -19,7 +19,8 @@
 
 - Use Australian English in text and code you touch.
 - Preserve the four library dependency boundaries. Keep the lint tools in separate targets.
-- Add a passing and a failing example in `Tests/VISORLintTests` for each new source check.
+- In `Tests/VISORLintTests`, test each new or changed lint rule with code that triggers it and code that passes.
+- Verify the rule ID, severity and whether the rule requires `--idioms`.
 - Test public macro and access-level changes through the relevant external
   fixture as well as root tests.
 - Use SwiftPM's normal `.build` directory and Xcode's default DerivedData.

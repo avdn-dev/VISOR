@@ -27,6 +27,17 @@ func memberPath(_ expression: ExprSyntax?) -> [String]? {
   return base + [member.declName.baseName.text]
 }
 
+/// A direct integer literal, without evaluating arithmetic or custom operators.
+func isNonpositiveIntegerLiteral(_ expression: ExprSyntax) -> Bool {
+  if let prefix = expression.as(PrefixOperatorExprSyntax.self) {
+    return prefix.operator.text == "-" && prefix.expression.is(IntegerLiteralExprSyntax.self)
+  }
+  guard let literal = expression.as(IntegerLiteralExprSyntax.self) else { return false }
+  let digits = literal.literal.text.filter { $0 != "_" }
+  let hasRadix = ["0x", "0b", "0o"].contains { digits.hasPrefix($0) }
+  return digits.dropFirst(hasRadix ? 2 : 0).allSatisfy { $0 == "0" }
+}
+
 // MARK: - ImportedTypes
 
 struct ImportedTypes {
@@ -60,7 +71,9 @@ private final class Declarations: SyntaxVisitor {
       modules.insert(module)
       if
         node.importKindSpecifier != nil, let name = node.path.last?.name.text,
-        !["VISOR", "VISORObservation", "Foundation"].contains(module)
+        !["VISOR", "VISORObservation", "Foundation"].contains(module),
+        !(module == "VISORTesting" && name == "observe"), !(module == "Testing" && name == "Test"),
+        !(module == "_Concurrency" && name == "Task"), !(module == "Observation" && name == "withObservationTracking")
       { declaredTypes.insert(name) }
     }
     return .skipChildren
@@ -95,9 +108,13 @@ private func memberBinding(_ name: String, in members: MemberBlockSyntax) -> Pat
   }
 }
 
-/// Resolve direct local constants and stored properties. Decline ambiguous names
-/// introduced by a condition, a closure capture, a loop or a case pattern.
 func binding(of expression: ExprSyntax) -> PatternBindingSyntax? {
+  declaration(of: expression)?.as(PatternBindingSyntax.self)
+}
+
+/// Resolve direct local bindings, parameters and stored properties. Decline
+/// ambiguous names introduced by a condition, a loop or a case pattern.
+func declaration(of expression: ExprSyntax) -> Syntax? {
   guard
     let path = memberPath(expression), let name = path.last,
     path == [name] || path == ["self", name]
@@ -105,23 +122,45 @@ func binding(of expression: ExprSyntax) -> PatternBindingSyntax? {
   let explicitSelf = path.count == 2
   var current = expression.parent
   while let node = current {
-    if let members = node.as(MemberBlockSyntax.self) { return memberBinding(name, in: members) }
+    if let members = node.as(MemberBlockSyntax.self) {
+      return memberBinding(name, in: members).map { Syntax($0) }
+    }
     if !explicitSelf {
       if let items = node.as(CodeBlockItemListSyntax.self) {
         for item in items.reversed() where item.endPosition <= expression.positionAfterSkippingLeadingTrivia {
           if let variable = item.item.as(VariableDeclSyntax.self) {
             for binding in variable.bindings where binding.pattern.words.contains(name) {
-              return binding.pattern.words == [name] ? binding : nil
+              return binding.pattern.words == [name] ? Syntax(binding) : nil
             }
           }
           if let statement = item.item.as(GuardStmtSyntax.self), statement.conditions.words.contains(name) { return nil }
         }
       }
+      let parameters = node.as(FunctionDeclSyntax.self)?.signature.parameterClause ??
+        node.as(InitializerDeclSyntax.self)?.signature.parameterClause
+      if let parameter = parameters?.parameters.first(where: { ($0.secondName ?? $0.firstName).text == name }) {
+        return Syntax(parameter)
+      }
       if
-        let function = node.as(FunctionDeclSyntax.self),
-        function.signature.parameterClause.parameters.contains(where: { ($0.secondName ?? $0.firstName).text == name })
-      { return nil }
-      if let closure = node.as(ClosureExprSyntax.self), closure.signature?.words.contains(name) == true { return nil }
+        let closure = node.as(ClosureExprSyntax.self), let signature = closure.signature,
+        expression.position >= closure.statements.position
+      {
+        if signature.parameterClause?.words.contains(name) == true { return nil }
+        // Evaluate capture initialisers in the outer scope. A shorthand
+        // capture [queue] preserves the original immutable declaration.
+        for capture in signature.capture?.items ?? [] {
+          let words = capture.words.filter { $0 != "," }
+          guard words != [name], words.prefix(while: { $0 != "=" }).contains(name) else { continue }
+          guard capture.specifier == nil, words.starts(with: [name, "="]) else { return nil }
+          // SwiftSyntax 604 wraps the previous expression in an initialiser.
+          for child in capture.children(viewMode: .sourceAccurate) {
+            if let value = child.as(InitializerClauseSyntax.self)?.value ?? child.as(ExprSyntax.self) {
+              return declaration(of: value)
+            }
+          }
+          return nil
+        }
+      }
       if let branch = node.as(IfExprSyntax.self), branch.conditions.words.contains(name) { return nil }
       if let branch = node.as(SwitchCaseSyntax.self), branch.label.words.contains(name) { return nil }
       if let loop = node.as(WhileStmtSyntax.self), loop.conditions.words.contains(name) { return nil }
@@ -142,5 +181,5 @@ func returnedExpression(_ binding: PatternBindingSyntax) -> ExprSyntax? {
     @unknown default: nil
     }
   guard let statements, statements.count == 1, let item = statements.first?.item else { return nil }
-  return item.as(ReturnStmtSyntax.self)?.expression ?? item.as(ExprSyntax.self)
+  return item.as(ReturnStmtSyntax.self)?.expression ?? item.as(ExpressionStmtSyntax.self)?.expression ?? item.as(ExprSyntax.self)
 }

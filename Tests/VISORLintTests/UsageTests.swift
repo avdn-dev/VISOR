@@ -57,7 +57,9 @@ struct UsageTests {
         owner.run { 42 }
       }
       """
-    #expect(lint(source).map(\.rule) == Array(repeating: "temporary-effect-owner", count: 3))
+    let findings = lint(source)
+    #expect(findings.map(\.rule) == Array(repeating: "unretained-effect-owner", count: 3))
+    #expect(findings.allSatisfy { $0.severity == .error })
   }
 
   @Test

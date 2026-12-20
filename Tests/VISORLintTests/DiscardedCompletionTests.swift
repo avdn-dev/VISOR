@@ -19,9 +19,10 @@ struct DiscardedCompletionTests {
       }
       """
     #expect(lint(source).isEmpty)
-    let findings = lint(source, warnDiscardedCompletions: true)
-    #expect(findings.map(\.rule) == Array(repeating: "discarded-action-completion", count: 2))
-    #expect(findings.map(\.line) == [4, 8])
+    let findings = lint(source, includeIdioms: true)
+    #expect(findings.map(\.rule) == ["discarded-action-completion", "prefer-direct-perform", "discarded-action-completion"])
+    #expect(findings.allSatisfy { $0.severity == .warning })
+    #expect(findings.map(\.line) == [4, 6, 8])
   }
 
   @Test
@@ -39,7 +40,7 @@ struct DiscardedCompletionTests {
         }
       }
       """
-    #expect(lint(source, warnDiscardedCompletions: true).isEmpty)
+    #expect(lint(source, includeIdioms: true).isEmpty)
   }
 
   @Test
@@ -56,6 +57,6 @@ struct DiscardedCompletionTests {
         }
       }
       """
-    #expect(lint(source, warnDiscardedCompletions: true).isEmpty)
+    #expect(lint(source, includeIdioms: true).isEmpty)
   }
 }
