@@ -14,13 +14,24 @@ extension UsageVisitor {
       })
     else { return }
 
+    let hasReadyMethod = view.memberBlock.members.contains { $0.decl.as(FunctionDeclSyntax.self)?.name.text == "readyContent" }
     for member in view.memberBlock.members {
       if let method = member.decl.as(FunctionDeclSyntax.self), method.name.text == "readyContent" {
         checkReadyInputs(method)
       }
       if let property = member.decl.as(VariableDeclSyntax.self) {
-        for binding in property.bindings where binding.pattern.words == ["body"] {
-          checkMount(binding)
+        for binding in property.bindings {
+          switch binding.pattern.words {
+          case ["body"]:
+            checkMount(binding)
+            if !hasReadyMethod { checkInlinePendingContent(binding) }
+
+          case ["pendingContent"]:
+            checkPendingContent(binding)
+
+          default:
+            break
+          }
         }
       }
     }
@@ -252,11 +263,6 @@ private final class ReadyInputUsage: SyntaxVisitor {
     if includeIdioms { used.formUnion(node.words) }
     return .skipChildren
   }
-}
-
-private func singleExpression(_ statements: CodeBlockItemListSyntax) -> ExprSyntax? {
-  guard statements.count == 1, let item = statements.first?.item else { return nil }
-  return item.as(ReturnStmtSyntax.self)?.expression ?? item.as(ExpressionStmtSyntax.self)?.expression ?? item.as(ExprSyntax.self)
 }
 
 private func forwardedInput(_ closure: ClosureExprSyntax) -> String? {

@@ -172,14 +172,25 @@ func declaration(of expression: ExprSyntax) -> Syntax? {
   return nil
 }
 
-func returnedExpression(_ binding: PatternBindingSyntax) -> ExprSyntax? {
+func getterStatements(_ binding: PatternBindingSyntax) -> CodeBlockItemListSyntax? {
   guard let accessors = binding.accessorBlock?.accessors else { return nil }
-  let statements: CodeBlockItemListSyntax? =
-    switch accessors {
-    case .getter(let body): body
-    case .accessors(let list): list.first(where: { $0.accessorSpecifier.text == "get" })?.body?.statements
-    @unknown default: nil
-    }
-  guard let statements, statements.count == 1, let item = statements.first?.item else { return nil }
+  return switch accessors {
+  case .getter(let body): body
+  case .accessors(let list): list.first(where: { $0.accessorSpecifier.text == "get" })?.body?.statements
+  @unknown default: nil
+  }
+}
+
+func returnedExpression(_ binding: PatternBindingSyntax) -> ExprSyntax? {
+  getterStatements(binding).flatMap(singleExpression)
+}
+
+func singleExpression(_ statements: CodeBlockItemListSyntax) -> ExprSyntax? {
+  guard statements.count == 1, let statement = statements.first else { return nil }
+  return resultExpression(statement)
+}
+
+func resultExpression(_ statement: CodeBlockItemSyntax) -> ExprSyntax? {
+  let item = statement.item
   return item.as(ReturnStmtSyntax.self)?.expression ?? item.as(ExpressionStmtSyntax.self)?.expression ?? item.as(ExprSyntax.self)
 }

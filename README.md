@@ -114,6 +114,7 @@ The following **errors** fail the command in both modes.
 | `task-in-action-handler` | A model action handler directly starts an unstructured task |
 | `unguarded-lazy-bindings` | In `readyContent`, code reads `bindings` on the hosted model or constructs `ViewModelBindings` for it, bypassing the session guard |
 | `unmounted-lazy-content` | A single placeholder in a lazy view's body prevents its model from starting |
+| `empty-pending-content` | An `@LazyViewModel` placeholder can produce no child to start preparation. Keep the default `Color.clear` or supply a view such as `ProgressView()` |
 | `readiness-deadlock` | The only direct mount of `content` requires the generated state to be ready first |
 | `invalid-effect-capacity` | A serial queue receives a zero or negative integer literal for its capacity |
 | `serial-effect-self-dependency` | An operation on an unbounded serial queue waits for a new submission to the same queue |

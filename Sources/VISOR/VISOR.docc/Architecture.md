@@ -154,6 +154,13 @@ remain feature responsibilities. Custom `pendingContent` and `failureContent`
 properties replace the default transparent preparation and generic unavailable
 views.
 
+Keep a view mounted on every path through `pendingContent`. The preparation
+task can fail to start if `EmptyView()` or a conditional produces no child.
+For a transparent placeholder, omit `pendingContent` to use `Color.clear`.
+Use `ProgressView()` for a visible indicator. The `empty-pending-content`
+lint rule checks common empty paths. Check custom views and data-dependent
+collections separately.
+
 The Content view is a pure function of State and the sender it is given. It does not resolve factories, subscribe to services, or construct dependencies. This keeps previews and rendering tests small.
 
 ### Actions from rows and other descendants

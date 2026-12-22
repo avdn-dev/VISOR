@@ -96,6 +96,17 @@ func submit() { LatestEffect().run {} }
 @MainActor
 func invalidCapacity() { _ = SerialEffectQueue(capacity: 0) }
 SWIFT
+cat > "$fixture/Sources/Feature/EmptyPending.swift" <<'SWIFT'
+// Created by avdn-dev.
+import SwiftUI
+import VISOR
+
+@LazyViewModel(Editor.self)
+struct EditorScreen: View {
+  var pendingContent: some View { EmptyView() }
+  func readyContent(state: Editor.State) -> some View { Text(state.title) }
+}
+SWIFT
 cat > "$fixture/Tests/FeatureTests/FreshID.swift" <<'SWIFT'
 // Created by avdn-dev.
 import Foundation
@@ -114,6 +125,7 @@ if run_lint > "$workspace/result" 2>&1; then
 fi
 if ! grep -E 'TemporaryEffect.swift:.*\[unretained-effect-owner\]' "$workspace/result" >/dev/null ||
    ! grep -E 'TemporaryEffect.swift:.*\[invalid-effect-capacity\]' "$workspace/result" >/dev/null ||
+   ! grep -E 'EmptyPending.swift:7:.*error:.*\[empty-pending-content\]' "$workspace/result" >/dev/null ||
    ! grep -E 'FreshID.swift:.*\[unstable-modal-identity\]' "$workspace/result" >/dev/null; then
   cat "$workspace/result" >&2
   exit 1
