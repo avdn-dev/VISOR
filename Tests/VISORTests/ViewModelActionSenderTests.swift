@@ -51,7 +51,7 @@ private final class SenderCapture {
 private struct SenderScreen: View {
   let capture: SenderCapture
 
-  func readyContent(state: SenderModel.State) -> some View {
+  var body: some View {
     SenderRow(count: state.count, capture: capture, send: send)
   }
 }
@@ -134,40 +134,28 @@ private struct PauseHost: View {
   let capture: PauseCapture
 
   var body: some View {
-    PauseScreen(capture: capture)
-      .environment(\.scenePhase, phase.value)
+    PauseBranch(isShown: true) {
+      PauseScreen(capture: capture)
+    }
+    .environment(\.scenePhase, phase.value)
+    .onChange(of: phase.value) { _, phase in
+      guard phase == .background else { return }
+      capture.recordBackground(capture.senders.last?(.increment))
+    }
   }
 }
 
 // MARK: - PauseScreen
 
-/// Forwards the scene phase as an action, as a view may for a framework-only
-/// input. With its content in a child view's conditional branch, this view's
-/// `onChange` runs before the content view has told the owner to pause, so only
-/// the policy state the content view recorded rejects the action.
+/// The parent may retain a prepared sender while the scene is in the background.
 @LazyViewModel(PauseModel.self, observationPolicy: .pauseInBackground)
 private struct PauseScreen: View {
-
-  // MARK: Internal
-
   let capture: PauseCapture
 
   var body: some View {
-    PauseBranch(isShown: true) { content }
-      .onChange(of: scenePhase) { _, phase in
-        guard phase == .background else { return }
-        capture.recordBackground(send(.increment))
-      }
-  }
-
-  func readyContent(state _: PauseModel.State) -> some View {
     Text("Ready")
       .onAppear { capture.record(send) }
   }
-
-  // MARK: Private
-
-  @Environment(\.scenePhase) private var scenePhase
 }
 
 // MARK: - PauseBranch
@@ -222,7 +210,7 @@ private struct SkipScreen: View {
   let tick: Int
   let counts: SkipCounts
 
-  func readyContent(state _: SenderModel.State) -> some View {
+  var body: some View {
     VStack {
       SkipTickRow(tick: tick, counts: counts)
       SkipClosureRow(counts: counts, onAction: { send($0) })

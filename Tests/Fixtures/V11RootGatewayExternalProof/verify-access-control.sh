@@ -137,7 +137,10 @@ run_rejected_batch \
   -DVISOR_PROBE_ROUTER_SELECTION_SOURCE_SETTER \
   -DVISOR_PROBE_ROUTER_SELECTION_CHANNEL
 
-verify_inaccessible state internal
+verify_inaccessible state private
+verify_inaccessible bindings private
+verify_inaccessible send private
+verify_inaccessible viewModel private
 verify_inaccessible name
 verify_inaccessible identity
 verify_inaccessible isDirectReference

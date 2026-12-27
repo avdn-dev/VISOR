@@ -33,10 +33,7 @@ final class SettingsViewModel {
 
 @LazyViewModel(SettingsViewModel.self)
 struct SettingsView: View {
-  func readyContent(
-    state: SettingsViewModel.State,
-    bindings: ViewModelBindings<SettingsViewModel>
-  ) -> some View {
+  var body: some View {
     Toggle("Focus Mode", isOn: bindings.isFocusEnabled)
   }
 }
@@ -113,7 +110,7 @@ final class PickerViewModel {
   }
 }
 
-// Inside readyContent(state:bindings:):
+// Inside the prepared body
 // .sheet(isPresented: bindings.isPickerPresented) { PickerContent() }
 ```
 
@@ -144,8 +141,8 @@ State and all binding writes do nothing. Binding creation does not read field
 values or dispatch initial actions.
 
 Both synthesised and authored initialisers work without connection hooks or
-factory preparation. `@LazyViewModel` supplies bindings through an explicit
-`readyContent(state:bindings:)` parameter. They share the model's State and add
+factory preparation. `@LazyViewModel` supplies `bindings` directly in
+the prepared body. They share the model's State and add
 a write guard for the current observation generation, preserving SwiftUI
 transactions. One value serves a whole generation, so SwiftUI can skip a view
 that stores the bindings, or one binding from them, when only its parent
@@ -191,18 +188,50 @@ its returned completion and call `await completion.wait()`. Copies and multiple
 waiters all join the same work. From another actor, reaching `handle(_:)` itself
 requires an actor hop; that is separate from waiting for its accepted work.
 
-``ActionCompletion`` is join-only: termination is not success. It joins operation
-unwinding and any permitted synchronous result delivery. Cancelled or superseded
-submissions skip receiver delivery. Keep domain outcomes and failure policy in
-the interactor or service; the ViewModel maps those outcomes into presentation
-State. Expose a result-bearing domain operation when a caller needs an output or
-error. The original effect handle retains its `result`, `value()` and explicit
-`cancel()` APIs.
+``ActionCompletion`` lets callers wait for the operation to unwind and for
+permitted synchronous result delivery. Finishing does not imply success.
+Cancelled and superseded submissions skip receiver delivery. Keep domain
+outcomes and failure policy in the interactor or service. The model maps those
+outcomes into presentation state.
 
-Dropping completion does not cancel work. Cancelling a waiter neither cancels
-the command nor abandons the join. It does not extend the effect owner's lifetime;
-releasing the owner still requests cancellation. If a cancelled operation never
-unwinds, its completion never finishes.
+Dropping a completion or cancelling a waiter leaves submitted work running.
+A cancelled waiter still waits for the work to finish. Releasing the effect
+owner requests cancellation. To cancel one specific submission, keep its
+`EffectHandle` in the model and call `cancel()` on the main actor. The handle
+also exposes `result` and `value()`. A caller that stops waiting for a shared
+write must preserve the write.
+
+### Work tied to a visible view
+
+For a read that belongs to a SwiftUI task, call an async model method directly.
+
+```swift
+.task(id: route) { [weak viewModel] in
+  await viewModel?.loadWhileVisible(route)
+}
+```
+
+The method runs in the caller’s task. Check cancellation and the current
+route before starting, and after suspension before publishing a result.
+A direct call bypasses the sender’s readiness checks. Keep the method
+scoped to this task. A weak capture permits release before the call begins.
+The running method can still retain the model.
+
+If opening a session returns while the session remains active, keep the
+method suspended for the session’s lifetime. Stop that exact session when
+the method exits. Invalidate late opens and make repeated stop requests safe.
+A pause or source failure can withdraw the prepared view before an
+`onDisappear` action reaches the model. The guarded sender can then reject
+that action, even though the owner remains alive.
+
+Conform to ``ViewModelOwnerCleanup`` for final synchronous release. The
+production owner calls `viewModelOwnerDidEnd()` once per successful claim
+after closing dispatch and before a replacement can claim the model.
+A teardown deadline can expire while observation is still stopping.
+Release only resources controlled by this owner. Keep accepted writes with
+their independent owner.
+
+### Wait for several operations
 
 For an action that submits several operations, return
 `ActionCompletion.all([first.completion, second.completion])`. This joins all

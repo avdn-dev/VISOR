@@ -50,6 +50,9 @@ public func compileRootGatewayAccessBoundary() {
 
   #if VISOR_PROBE_LAZY_VIEW_MODEL
   _ = sourceBackedView.state
+  _ = sourceBackedView.bindings
+  _ = sourceBackedView.send
+  _ = sourceBackedView.viewModel
   #endif
 
   #if VISOR_PROBE_FIELD_NAME

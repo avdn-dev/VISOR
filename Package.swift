@@ -1,4 +1,4 @@
-// swift-tools-version: 6.2
+// swift-tools-version: 6.4
 
 import CompilerPluginSupport
 import PackageDescription
@@ -14,7 +14,7 @@ let package = Package(
     .visionOS(.v2),
   ],
   products: [
-    .executable(name: "visor-lint", targets: ["VISORLint"]),
+    .executable(name: "visor-lint", targets: ["visor-lint"]),
     .plugin(name: "VISORLintPlugin", targets: ["VISORLintPlugin"]),
     .library(
       name: "VISORObservation",
@@ -35,22 +35,28 @@ let package = Package(
   ],
   dependencies: [
     .package(url: "https://github.com/airbnb/swift", exact: "1.2.0"),
-    .package(url: "https://github.com/swiftlang/swift-syntax.git", "602.0.0"..<"605.0.0"),
+    .package(url: "https://github.com/swiftlang/swift-syntax.git", from: "604.0.0"),
     .package(url: "https://github.com/swiftlang/swift-docc-plugin", from: "1.4.3"),
   ],
   targets: [
     .target(
+      name: "VISORComponentSyntax",
+      dependencies: [.product(name: "SwiftSyntax", package: "swift-syntax")],
+    ),
+    .target(
       name: "VISORLintRules",
       dependencies: [
+        "VISORComponentSyntax",
         .product(name: "SwiftParser", package: "swift-syntax"),
         .product(name: "SwiftSyntax", package: "swift-syntax"),
       ],
     ),
-    .executableTarget(name: "VISORLint", dependencies: ["VISORLintRules"]),
+    // Swift Build resolves the command tool by its product name at the package root.
+    .executableTarget(name: "visor-lint", dependencies: ["VISORLintRules"], path: "Sources/VISORLint"),
     .plugin(
       name: "VISORLintPlugin",
       capability: .command(intent: .custom(verb: "visor-lint", description: "Check VISOR source usage")),
-      dependencies: ["VISORLint"],
+      dependencies: ["visor-lint"],
     ),
     .testTarget(name: "VISORLintTests", dependencies: ["VISORLintRules"]),
     .target(
@@ -61,6 +67,7 @@ let package = Package(
     .macro(
       name: "VISORMacros",
       dependencies: [
+        "VISORComponentSyntax",
         .product(name: "SwiftBasicFormat", package: "swift-syntax"),
         .product(name: "SwiftDiagnostics", package: "swift-syntax"),
         .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),

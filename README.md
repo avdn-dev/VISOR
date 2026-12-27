@@ -20,7 +20,7 @@ VISOR is aimed at applications with repeated feature modules, service-backed sta
 
 ## Requirements
 
-- Swift 6.2+
+- Swift 6.4+ with SwiftSyntax 604
 - iOS 17+ / macOS 14+ / tvOS 17+ / watchOS 10+ / visionOS 2+
 
 Consuming targets do not need `MainActorByDefault`. VISOR's library targets are
@@ -112,10 +112,10 @@ The following **errors** fail the command in both modes.
 | `strong-effect-owner` | An owner-aware effect closure explicitly retains the model through `self` |
 | `unstable-modal-identity` | A modal destination's ID getter creates a fresh UUID on each read |
 | `task-in-action-handler` | A model action handler directly starts an unstructured task |
-| `unguarded-lazy-bindings` | In `readyContent`, code reads `bindings` on the hosted model or constructs `ViewModelBindings` for it, bypassing the session guard |
-| `unmounted-lazy-content` | A single placeholder in a lazy view's body prevents its model from starting |
-| `empty-pending-content` | An `@LazyViewModel` placeholder can produce no child to start preparation. Keep the default `Color.clear` or supply a view such as `ProgressView()` |
-| `readiness-deadlock` | The only direct mount of `content` requires the generated state to be ready first |
+| `unguarded-lazy-bindings` | A component reads `viewModel.bindings` or constructs bindings for the hosted model, bypassing the observation generation guard |
+| `empty-pending-content` | A pending placeholder can have no child to start preparation. Use `ProgressView()` or keep the transparent default. |
+| `removed-ready-content` | A lazy component declares the retired presentation method. Move prepared UI into `body`. |
+| `early-lazy-access` | A same-file extension connects a flat component's prepared inputs to an initialiser, persistent control or exposed helper |
 | `invalid-effect-capacity` | A serial queue receives a zero or negative integer literal for its capacity |
 | `serial-effect-self-dependency` | An operation on an unbounded serial queue waits for a new submission to the same queue |
 | `invalid-history-capacity` | `observe` receives a nonpositive integer literal for `maximumCommitCountPerAction` |
@@ -128,6 +128,7 @@ The following **warnings** run in both modes. Warnings do not fail the command.
 
 | Rule ID | What to review |
 |---|---|
+| `misplaced-lazy-presentation` | Move a flat component's toolbar or placeholder into the main declaration so the macro can mount it |
 | `manual-model-observation` | Consider a producer-owned source with `@Bound` or `@Reaction` when a model calls `withObservationTracking` directly |
 | `prefer-declarative-observation` | Consider `@Bound` or `@Reaction` for a model loop over a declared observation source |
 | `prefer-state-binding` | Use a generated binding when a manual setter forwards its input unchanged |
@@ -142,7 +143,6 @@ suggestion preserves the intended behaviour before changing the code.
 
 | Rule ID | What to review |
 |---|---|
-| `unused-ready-content-parameter` | Remove an unused input while keeping the required state or model parameter |
 | `prefer-action-sender` | Pass the stable sender to a child when a closure only forwards its action |
 | `prefer-synthesised-initialisation` | Let the model macro assign dependencies and construct default state |
 | `prefer-effect-owner` | Consider `LatestEffect` for cancellation immediately followed by task replacement |
@@ -227,8 +227,8 @@ final class ProfileViewModel {
 
 @LazyViewModel(ProfileViewModel.self)
 struct ProfileScreen: View {
-  func readyContent(state: ProfileViewModel.State) -> some View {
-    ProfileContent(state: state) {
+  var body: some View {
+    ProfileContent(state: state) { [send] in
       send(.refresh)
     }
   }
@@ -261,13 +261,27 @@ The nested `State` type remains authored; the macro supplies its Observation
 accessors and routed selectors. For construction rules, see
 [State initialisation](Sources/VISOR/VISOR.docc/Architecture.md#state-initialisation).
 
-`ProfileScreen` receives nonoptional State in `readyContent(state:)` only after the source baseline has been reconciled. An authored `body` can decorate generated `content` with titles and toolbar items that render immediately; its optional `state` provides coherent values when ready. `send` rejects dispatch while unavailable. See [View and Content](Sources/VISOR/VISOR.docc/Architecture.md#view-and-content) for the presentation contract. Both projections select from one producer snapshot, so they share one source subscription and revision lane.
+`ProfileScreen` receives prepared state after the initial projections and
+immediate reactions reconcile. Both projections read one producer snapshot.
+The factory creates one model per mounted component identity.
 
-Each view implements exactly one `readyContent` method, accepting `state`,
-`viewModel`, or both, with optional `bindings`. A view that needs model access
-can use `readyContent(viewModel:)` and read `viewModel.state` directly; it does
-not need a redundant State parameter. Every form receives prepared values at
-the same readiness boundary.
+| Prepared input | Typical use |
+|---|---|
+| `state` | Read the current non-optional model state |
+| `bindings` | Edit fields with generated `@StateBinding` actions |
+| `send` | Dispatch an action while the current owner can accept it |
+| `viewModel` | Call an ordinary method, including async work owned by a SwiftUI task |
+
+Use ordinary closures for child controls. Keep helpers that read prepared
+inputs private. Declare optional `pendingContent` and `failureContent` on the
+component. Use `private func toolbar(_ status: Status) -> some ToolbarContent`
+when a toolbar must remain available during preparation. Its state is optional.
+Keep independent screens, navigation and long-lived editor tasks in a parent
+view. See [View and Content](Sources/VISOR/VISOR.docc/Architecture.md#view-and-content).
+
+Run `swift package visor-lint --idioms` to check same-file extensions and
+review optional suggestions. The compiler also checks early reads within the
+component declaration.
 
 Observation follows the screen's SwiftUI structural identity, not each appearance.
 Removing the screen cancels observation and joins teardown before its ViewModel
@@ -318,7 +332,7 @@ func handle(_ action: Action) -> ActionCompletion {
   return .completed
 }
 
-// Inside readyContent(state:bindings:), using the supplied bindings:
+// Inside the prepared body
 Toggle("Focus Mode", isOn: bindings.isFocusEnabled)
 ```
 
@@ -342,7 +356,7 @@ var isPickerPresented: Bool { activeSheet == .picker }
 @StateBinding(\State.isPickerPresented)
 case pickerPresentationChanged(Bool)
 
-// Inside readyContent(state:bindings:), using the supplied bindings:
+// Inside the prepared body
 Toggle("Picker", isOn: bindings.isPickerPresented)
 ```
 
@@ -431,8 +445,9 @@ The DocC catalogue covers architecture, observation, testing, navigation, and
 deep linking.
 
 For upgrades, consult the [observation migration guide](MIGRATION_V11.md),
-[binding migration guide](MIGRATION_V12.md), and
-[action completion and lazy view migration guide](MIGRATION_V13.md).
+[binding migration guide](MIGRATION_V12.md),
+[action completion migration guide](MIGRATION_V13.md) and
+[component migration guide](MIGRATION_V14.md).
 
 ## Licence
 

@@ -11,7 +11,7 @@ private struct ParameterisedLazyView: View {
   let title: String
   let dismiss: () -> Void
 
-  func readyContent(state: NonisolatedSourceBackedViewModel.State) -> some View {
+  var body: some View {
     Text("\(title): \(state.revision)")
   }
 }

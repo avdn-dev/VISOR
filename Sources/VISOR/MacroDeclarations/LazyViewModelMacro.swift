@@ -1,53 +1,41 @@
 import SwiftUI
 
-/// Retains a lazily constructed model and one structured observation lifetime.
+/// Creates a view model lazily and presents the component after preparation.
 ///
-/// Implement exactly one `readyContent` method accepting `state`, `viewModel`,
-/// or both, and optionally `bindings`. Request `viewModel` when integration
-/// requires the prepared model; its `state` is available without a separate
-/// parameter. Parameters can appear in any order and are supplied only after
-/// initial source projections and immediate reactions have reconciled.
+/// Write a normal SwiftUI `body`. The prepared component supplies `state`,
+/// `bindings`, `send` and `viewModel`. Use inputs in initialisers, `pendingContent`
+/// and `failureContent`. A private `toolbar(_ status: Status)` receives optional
+/// `status.state` and a guarded `status.send` throughout preparation.
 ///
 /// ```swift
 /// @LazyViewModel(LibraryViewModel.self)
 /// struct LibraryView: View {
 ///   var body: some View {
-///     content
-///       .navigationTitle("Library")
-///       .toolbar {
-///         Button("Refresh") { send(.refresh) }
-///           .disabled(state?.canRefresh != true)
-///       }
-///   }
-///
-///   func readyContent(state: LibraryViewModel.State) -> some View {
 ///     LibraryContent(state: state, send: send)
 ///   }
+///
+///   private var pendingContent: some View { ProgressView() }
 /// }
 /// ```
-/// `content` is the generated lifecycle slot. An authored `body` places stable
-/// navigation and presentation around it; otherwise `body { content }` is
-/// generated. Optional `pendingContent` and `failureContent` properties replace
-/// the transparent preparation and generic unavailable defaults. Preparation
-/// presentation includes the first render, before model construction.
 ///
-/// The view's generated `state` is optional and returns a value only while the
-/// model is ready. Inside `readyContent`, both an explicit `state` parameter
-/// and `viewModel.state` provide nonoptional prepared State. There are no
-/// implicit nonoptional model or binding properties.
+/// A sender returns `nil` when dispatch is unavailable. A binding stops
+/// accepting writes when its observation generation ends. Use those values for
+/// escaping callbacks. Direct methods on `viewModel` have no automatic guard.
 ///
-/// `send` dispatches synchronously and returns the action's `ActionCompletion`,
-/// or `nil` when readiness does not permit dispatch. Rejected actions are never
-/// queued. Supplied bindings reject writes after their observation generation
-/// ends. Domain-specific admission and dismissal guards remain model-owned.
-///
-/// Navigation covering and tab switches preserve observation. Actual removal
-/// cancels and joins the observation lifetime; scene pause policies withdraw
-/// ready content until fresh source snapshots have reconciled on resumption.
+/// Covering the view retains ownership. A pause policy withdraws prepared
+/// content until fresh source snapshots reconcile. Removing the owner ends
+/// observation. Use `ViewModelOwnerCleanup` for synchronous final cleanup.
+@attached(extension, conformances: _FlatComponent, View)
+@attached(memberAttribute)
 @attached(
   member,
-  names: named(body),
-  named(content),
+  names: named(Body),
+  named(Status),
+  named(bindings),
+  named(viewModel),
+  named(_visorInputs),
+  named(_VisorPrepared),
+  named(_visorMount),
   named(state),
   named(send),
   named(_visorPresentation),
@@ -57,3 +45,8 @@ public macro LazyViewModel<VM: ViewModel>(
   _ viewModelType: VM.Type,
   observationPolicy: ObservationPolicy = .alwaysObserving,
 ) = #externalMacro(module: "VISORMacros", type: "LazyViewModelMacro")
+
+/// Guards the authored getter. The component macro supplies the first statement’s source position.
+@attached(body)
+public macro _PreparedViewBody(file: String = "", line: Int = 1, column: Int = 1) =
+  #externalMacro(module: "VISORMacros", type: "PreparedViewBodyMacro")

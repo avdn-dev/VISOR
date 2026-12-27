@@ -95,6 +95,7 @@ run_root_tests() {
 
 run_api_contracts() {
   pin_swift_syntax "Gateway" --package-path Tests/Fixtures/V11RootGatewayExternalProof
+  run_stage "Root VISOR lint command" swift package visor-lint --idioms
   run_stage "Downstream VISOR lint command" \
     sh Tests/Fixtures/V11RootGatewayExternalProof/verify-lint-plugin.sh
   run_stage "Gateway access-control contracts" \

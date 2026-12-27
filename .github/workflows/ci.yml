@@ -7,11 +7,6 @@ on:
     branches: [main]
   workflow_dispatch:
 
-env:
-  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-  # The only swift-syntax release with a prebuilt for Xcode 26.3's Swift 6.2.4.
-  VISOR_SWIFT_SYNTAX_VERSION: 602.0.0
-
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
@@ -20,24 +15,10 @@ permissions:
   contents: read
 
 jobs:
-  state-macro-compatibility:
-    name: State macro compatibility (Xcode 27)
-    runs-on: xcode-27
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Verify lazy State and downstream initialisers in Release
-        run: |
-          unset DEVELOPER_DIR VISOR_SWIFT_SYNTAX_VERSION
-          xcodebuild -version
-          scripts/validate.sh root release
-          scripts/validate.sh external release Tests/Fixtures/V11RootGatewayExternalProof
-
   test:
     name: Test
-    runs-on: macos-26
-    timeout-minutes: 10
+    runs-on: xcode-27
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -46,7 +27,7 @@ jobs:
 
   external-boundaries:
     name: External boundaries (${{ matrix.name }})
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -66,7 +47,7 @@ jobs:
 
   api-boundaries:
     name: API boundaries
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

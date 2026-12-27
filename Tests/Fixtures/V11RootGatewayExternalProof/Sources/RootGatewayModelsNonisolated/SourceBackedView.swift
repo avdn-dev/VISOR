@@ -10,7 +10,7 @@ import VISOR
 public struct NonisolatedSourceBackedView: View {
   public init() { }
 
-  public func readyContent(state: NonisolatedSourceBackedViewModel.State) -> some View {
+  public var body: some View {
     Text("Revision \(state.revision)")
   }
 

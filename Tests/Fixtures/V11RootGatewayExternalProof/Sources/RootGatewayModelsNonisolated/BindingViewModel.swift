@@ -86,22 +86,20 @@ public struct NonisolatedBindingView: View {
   // MARK: Public
 
   public var body: some View {
-    content
-      .navigationTitle(state?.displayOnly ?? "Settings")
-      .toolbar {
-        Button("Enable") { send(.enabledChanged(true)) }
-          .disabled(state == nil)
-      }
-  }
-
-  public func readyContent(
-    viewModel: NonisolatedBindingViewModel,
-    bindings: ViewModelBindings<NonisolatedBindingViewModel>,
-  ) -> some View {
     VStack {
       Text(viewModel.state.displayOnly)
       Toggle("Enabled", isOn: bindings.isEnabled)
       Toggle("Disabled", isOn: bindings.isDisabled)
+    }
+    .navigationTitle(state.displayOnly)
+  }
+
+  // MARK: Private
+
+  private func toolbar(_ status: Status) -> some ToolbarContent {
+    ToolbarItem {
+      Button("Enable") { status.send(.enabledChanged(true)) }
+        .disabled(status.state == nil)
     }
   }
 }

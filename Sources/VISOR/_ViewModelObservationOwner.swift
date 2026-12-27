@@ -219,19 +219,21 @@ package final class _ViewModelObservationOwner<VM: ViewModel> {
     requests.finish()
     requestSignal = nil
     _visorIsReady = false
-    let didJoin = await stopCurrentGeneration()
-    if didJoin {
-      candidate._visorRelease(ownerID: ownerID)
-    } else if let generation {
-      // The session's strongly retaining supervisor continues the real join.
-      // Keep this identity lease in its releasing state until that hand-off is
-      // truly safe, even though the cancelled observation root may now return.
+    // Only a successful claim creates an obligation. Revoke new calls first,
+    // then finish owner work while a replacement still has to wait.
+    if case .claimed = claim {
       candidate._visorBeginRelease(ownerID: ownerID)
-      generation.session._visorWhenStopped {
+      (viewModel as? any ViewModelOwnerCleanup)?.viewModelOwnerDidEnd()
+      let didJoin = await stopCurrentGeneration()
+      if !didJoin, let generation {
+        // The supervisor retains the graph until the real join. Keep the
+        // lease releasing even though the cancelled root can now return.
+        generation.session._visorWhenStopped {
+          candidate._visorRelease(ownerID: ownerID)
+        }
+      } else {
         candidate._visorRelease(ownerID: ownerID)
       }
-    } else {
-      candidate._visorRelease(ownerID: ownerID)
     }
     ownership = nil
     desiredIsEnabled = false

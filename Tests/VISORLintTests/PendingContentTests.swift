@@ -1,9 +1,30 @@
 // Created by avdn-dev.
 
+import Foundation
 import Testing
 @testable import VISORLintRules
 
 struct PendingContentTests {
+  @Test(arguments: [false, true])
+  func `A flat component must mount a stored pending view in both modes`(idioms: Bool) throws {
+    let source = """
+      import SwiftUI
+      import VISOR
+      @LazyViewModel(Model.self) struct Row: View {
+        private static let pendingContent = EmptyView()
+        private let failureContent = EmptyView()
+        var body: some View { Text(state.name) }
+      }
+      """
+    let findings = lint(source, includeIdioms: idioms)
+    #expect(findings.map(\.rule) == ["empty-pending-content"])
+    let finding = try #require(findings.first)
+    #expect(finding.line == 4)
+    #expect(finding.severity == .error)
+    let mounted = source.replacingOccurrences(of: "pendingContent = EmptyView()", with: "pendingContent = ProgressView()")
+    #expect(lint(mounted, includeIdioms: idioms).isEmpty)
+  }
+
   @Test(arguments: [false, true])
   func `Empty pendingContent is an error in both lint modes`(idioms: Bool) throws {
     let source = """
@@ -13,7 +34,7 @@ struct PendingContentTests {
         var pendingContent: some View {
           SwiftUI.EmptyView()
         }
-        func readyContent(state: Model.State) -> some View { EmptyView() }
+        var body: some View { EmptyView() }
       }
       """
     let findings = lint(source, includeIdioms: idioms)
@@ -73,14 +94,14 @@ struct PendingContentTests {
     "self.content(ready: { _ in Text(\"Ready\") }, pending: { Group { } })",
     "VStack { content { _ in EmptyView() } pending: { if loading { ProgressView() } } }.padding()",
   ])
-  func `Inline content checks the pending builder`(expression: String) {
+  func `Ordinary content calls do not define the pending view`(expression: String) {
     let source = """
       import VISOR
       @LazyViewModel(Model.self) struct Screen {
         var body: some View { \(expression) }
       }
       """
-    #expect(lint(source).map(\.rule) == ["empty-pending-content"])
+    #expect(lint(source, includeIdioms: true).isEmpty)
   }
 
   @Test(arguments: [
@@ -120,7 +141,7 @@ struct PendingContentTests {
       @Other.LazyViewModel(Model.self) struct Unrelated { let pendingContent = EmptyView() }
       @LazyViewModel(Model.self) struct Default {
         var failureContent: some View { EmptyView() }
-        func readyContent(state: Model.State) -> some View { EmptyView() }
+        var body: some View { EmptyView() }
       }
       @LazyViewModel(Model.self) struct Inline {
         var body: some View {

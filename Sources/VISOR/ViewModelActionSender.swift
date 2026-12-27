@@ -6,7 +6,7 @@
 /// controls, or pass it down as an ordinary input in place of an action closure:
 ///
 /// ```swift
-/// func readyContent(state: PaletteViewModel.State) -> some View {
+/// var body: some View {
 ///   PaletteContent(state: state, send: send)
 /// }
 ///
@@ -20,11 +20,9 @@
 /// }
 /// ```
 ///
-/// SwiftUI skips a view whose stored inputs compare as unchanged, and a closure
-/// rarely does: `{ send($0) }` captures the view that wrote it, so it changes
-/// whenever any of that view's inputs does. A presentation keeps one sender for
-/// its lifetime and SwiftUI compares it by identity, so a view that stores it
-/// compares as unchanged.
+/// A presentation keeps one sender for its lifetime. Pass it directly when a
+/// child forwards the same actions. For a specific event a closure can capture
+/// just the sender, for example `{ [send] in send(.refresh) }`.
 ///
 /// While the model is unprepared or its observation is paused or torn down, the
 /// action is dropped and the call returns `nil`.

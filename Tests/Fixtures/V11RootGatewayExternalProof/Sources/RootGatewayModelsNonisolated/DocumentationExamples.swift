@@ -172,7 +172,7 @@ extension DocumentationViewModel.State {
 @MainActor
 @LazyViewModel(DocumentationViewModel.self)
 struct DocumentationScreen: View {
-  func readyContent(viewModel: DocumentationViewModel) -> some View {
+  var body: some View {
     DocumentationContent(state: viewModel.state, send: send) { action in
       viewModel.handle(action)
     }

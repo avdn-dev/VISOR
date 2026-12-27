@@ -16,6 +16,7 @@ struct VISORPlugin: CompilerPlugin {
     BoundMacro.self,
     StateBindingMacro.self,
     LazyViewModelMacro.self,
+    PreparedViewBodyMacro.self,
     ReactionMacro.self,
     ObservationStateMacro.self,
     ObservationStateRequirementMacro.self,

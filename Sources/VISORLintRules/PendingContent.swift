@@ -14,15 +14,6 @@ extension UsageVisitor {
     }
   }
 
-  func checkInlinePendingContent(_ binding: PatternBindingSyntax) {
-    guard let body = getterStatements(binding) else { return }
-    let visitor = InlinePendingBuilders(viewMode: .sourceAccurate)
-    visitor.walk(body)
-    for closure in visitor.builders {
-      reportEmptyPendingContent(emptyBranch(closure.statements, at: Syntax(closure.leftBrace)))
-    }
-  }
-
   // MARK: Private
 
   private func reportEmptyPendingContent(_ node: Syntax?) {
@@ -110,34 +101,5 @@ extension UsageVisitor {
     default:
       return nil
     }
-  }
-}
-
-// MARK: - InlinePendingBuilders
-
-private final class InlinePendingBuilders: SyntaxVisitor {
-  var builders = [ClosureExprSyntax]()
-
-  override func visit(_ call: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
-    guard
-      let pending = call.additionalTrailingClosures.first(where: { $0.label.text == "pending" })?.closure ??
-      call.arguments.first(where: { $0.label?.text == "pending" })?.expression.as(ClosureExprSyntax.self),
-      let path = memberPath(call.calledExpression),
-      path == ["self", "content"] || (path == ["content"] && declaration(of: call.calledExpression) == nil)
-    else { return .visitChildren }
-    builders.append(pending)
-    return .skipChildren
-  }
-
-  override func visit(_ closure: ClosureExprSyntax) -> SyntaxVisitorContinueKind {
-    closure.signature?.parameterClause?.words.contains("content") == true ? .skipChildren : .visitChildren
-  }
-
-  override func visit(_: MemberBlockSyntax) -> SyntaxVisitorContinueKind {
-    .skipChildren
-  }
-
-  override func visit(_: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
-    .skipChildren
   }
 }

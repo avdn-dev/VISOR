@@ -114,7 +114,7 @@ func binding(of expression: ExprSyntax) -> PatternBindingSyntax? {
 
 /// Resolve direct local bindings, parameters and stored properties. Decline
 /// ambiguous names introduced by a condition, a loop or a case pattern.
-func declaration(of expression: ExprSyntax) -> Syntax? {
+func declaration(of expression: ExprSyntax, implicitMember: String? = nil) -> Syntax? {
   guard
     let path = memberPath(expression), let name = path.last,
     path == [name] || path == ["self", name]
@@ -123,14 +123,17 @@ func declaration(of expression: ExprSyntax) -> Syntax? {
   var current = expression.parent
   while let node = current {
     if let members = node.as(MemberBlockSyntax.self) {
-      return memberBinding(name, in: members).map { Syntax($0) }
+      if let declared = memberBinding(name, in: members) {
+        return implicitMember == nil ? Syntax(declared) : nil
+      }
+      return implicitMember == name ? Syntax(members) : nil
     }
     if !explicitSelf {
       if let items = node.as(CodeBlockItemListSyntax.self) {
         for item in items.reversed() where item.endPosition <= expression.positionAfterSkippingLeadingTrivia {
           if let variable = item.item.as(VariableDeclSyntax.self) {
             for binding in variable.bindings where binding.pattern.words.contains(name) {
-              return binding.pattern.words == [name] ? Syntax(binding) : nil
+              return implicitMember == nil && binding.pattern.words == [name] ? Syntax(binding) : nil
             }
           }
           if let statement = item.item.as(GuardStmtSyntax.self), statement.conditions.words.contains(name) { return nil }
@@ -139,7 +142,7 @@ func declaration(of expression: ExprSyntax) -> Syntax? {
       let parameters = node.as(FunctionDeclSyntax.self)?.signature.parameterClause ??
         node.as(InitializerDeclSyntax.self)?.signature.parameterClause
       if let parameter = parameters?.parameters.first(where: { ($0.secondName ?? $0.firstName).text == name }) {
-        return Syntax(parameter)
+        return implicitMember == nil ? Syntax(parameter) : nil
       }
       if
         let closure = node.as(ClosureExprSyntax.self), let signature = closure.signature,
@@ -155,7 +158,7 @@ func declaration(of expression: ExprSyntax) -> Syntax? {
           // SwiftSyntax 604 wraps the previous expression in an initialiser.
           for child in capture.children(viewMode: .sourceAccurate) {
             if let value = child.as(InitializerClauseSyntax.self)?.value ?? child.as(ExprSyntax.self) {
-              return declaration(of: value)
+              return declaration(of: value, implicitMember: implicitMember)
             }
           }
           return nil

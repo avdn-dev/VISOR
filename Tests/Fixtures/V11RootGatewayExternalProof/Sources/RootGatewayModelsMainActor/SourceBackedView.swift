@@ -11,7 +11,7 @@ import VISOR
 public struct MainActorSourceBackedView: View {
   public init() { }
 
-  public func readyContent(state: MainActorSourceBackedViewModel.State) -> some View {
+  public var body: some View {
     MainActorSourceBackedContent(revision: state.revision, send: send)
   }
 }

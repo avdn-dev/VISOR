@@ -101,7 +101,7 @@ private struct GeneratedOwnerScreen: View {
   let contentDisappeared: TestEventCounter
   var contentIdentityAppeared: (UUID) -> Void = { _ in }
 
-  func readyContent(state: OwnerSourceBackedViewModel.State) -> some View {
+  var body: some View {
     Text("Revision \(state.revision)")
       .background(ObservationContentIdentityProbe(appeared: contentIdentityAppeared))
       .onAppear(perform: contentAppeared.record)
@@ -118,7 +118,7 @@ private struct GeneratedScenePhaseOwnerScreen: View {
   let contentAppeared: TestEventCounter
   let contentDisappeared: TestEventCounter
 
-  func readyContent(state: OwnerSourceBackedViewModel.State) -> some View {
+  var body: some View {
     Text("Revision \(state.revision)")
       .onAppear(perform: contentAppeared.record)
       .onDisappear(perform: contentDisappeared.record)
@@ -802,7 +802,7 @@ private final class OwnerEmptyViewModel {
 @MainActor
 @Observable
 @ViewModel
-private final class OwnerSourceBackedViewModel {
+private final class OwnerSourceBackedViewModel: ViewModelOwnerCleanup {
 
   // MARK: Lifecycle
 
@@ -842,10 +842,16 @@ private final class OwnerSourceBackedViewModel {
 
   }
 
+  private(set) var endedOwners = 0
+
   let state = State()
   let service: OwnerService
   let statusService: OwnerStatusService
   let statusReactions = TestEventCounter()
+
+  func viewModelOwnerDidEnd() {
+    endedOwners += 1
+  }
 
   // MARK: Private
 
@@ -1155,6 +1161,7 @@ struct ViewModelObservationOwnerTests {
     )
     sleeper.wake(teardownSleep)
     await firstLifetime.value
+    #expect(viewModel.endedOwners == 1)
 
     #expect(firstStopped.count == 0)
     #expect(!firstOwner._visorCanExposeContent(
@@ -1184,6 +1191,7 @@ struct ViewModelObservationOwnerTests {
     reactionGate.resolveAllInvocations(with: .success(()))
     try await firstStopped.wait(untilEventCount: 1)
     try await replacementReady.wait(untilEventCount: 1)
+    #expect(viewModel.endedOwners == 1)
 
     #expect(replacementFailed.count == 0)
     #expect(replacement._visorCanExposeContent(
@@ -1195,6 +1203,7 @@ struct ViewModelObservationOwnerTests {
 
     replacementLifetime.cancel()
     await replacementLifetime.value
+    #expect(viewModel.endedOwners == 2)
     #expect(service.activeObservationCountForProof == 0)
     #expect(statusService.activeObservationCountForProof == 0)
   }
@@ -1599,9 +1608,11 @@ struct ViewModelObservationOwnerTests {
     ))
     #expect(secondOwner._visorGenerationCount == 0)
     #expect(service.activeObservationCountForProof == 1)
+    #expect(viewModel.endedOwners == 0)
 
     first.cancel()
     await first.value
+    #expect(viewModel.endedOwners == 1)
   }
 
   @Test

@@ -15,7 +15,7 @@ private let downstreamObservationPolicy = ObservationPolicy.pauseWhenInactive
   observationPolicy: downstreamObservationPolicy,
 )
 private struct QualifiedLazySourceBackedView: View {
-  func readyContent(state: RootGatewayModelsMainActor.MainActorSourceBackedViewModel.State) -> some View {
+  var body: some View {
     Text("Revision \(state.revision)")
   }
 }

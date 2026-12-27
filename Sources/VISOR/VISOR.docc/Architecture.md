@@ -25,7 +25,7 @@ move feature navigation decisions into rendering code.
 
 ## View and Content
 
-Split an integration-owning view from its plain rendering component:
+A component can render its own UI or pass inputs to a plain, reusable view.
 
 ```swift
 enum DashboardLoadFailure: Error {
@@ -56,7 +56,7 @@ final class DashboardViewModel {
 
 @LazyViewModel(DashboardViewModel.self)
 struct DashboardView: View {
-  func readyContent(state: DashboardViewModel.State) -> some View {
+  var body: some View {
     DashboardContent(state: state, send: send)
   }
 }
@@ -104,76 +104,91 @@ struct DashboardContent: View {
 }
 ```
 
-The `@LazyViewModel` view owns integration. The macro resolves its factory,
-creates the ViewModel lazily, and mounts one structured observation owner. It
-invokes `readyContent` with prepared State or the model only after source
-baselines and immediate reactions have reconciled.
+The component resolves its factory when the host mounts. SwiftUI keeps the
+same model when an input changes without a change of view identity. Each new
+identity receives its own storage. Initial source projections and immediate
+reactions finish before the host displays the prepared component.
 
-Fresh view values with the same SwiftUI identity reuse the installed presentation
-holder and model; a new identity receives new storage. Model construction starts
-in the mounted content's lifecycle task, not in the holder's initialiser.
+A plain child can accept the state it displays and an action closure or sender.
+It has no need to resolve a factory or subscribe to a service.
 
-Generated `content` is a stable lifecycle slot. Write an ordinary `body` around
-it to keep titles, toolbar items and navigation containers present from the first
-render through preparation, readiness, pause and failure. Without an authored
-body, the macro generates `body { content }`.
+### Flat components
+
+Use one `@LazyViewModel` for one component. This can be a row or a whole view.
+Declare `: View` as usual. Put the prepared UI in `var body: some View`. Use
+plain inputs and ordinary local state before preparation. The macro also
+accepts `: SwiftUI.View`. If you omit the conformance, the macro supplies it
+and you need `@MainActor` in targets with a nonisolated default.
 
 ```swift
-var body: some View {
-  content
-    .navigationTitle("Dashboard")
-    .toolbar {
-      Button("Refresh") { send(.refresh) }
-        .disabled(state == nil)
+@LazyViewModel(DashboardViewModel.self)
+struct Dashboard: View {
+  let title: String
+
+  var body: some View {
+    DashboardContent(state: state, send: send)
+      .navigationTitle(title)
+  }
+
+  private func toolbar(_ status: Status) -> some ToolbarContent {
+    ToolbarItem {
+      Button("Refresh") { status.send(.refresh) }
+        .disabled(status.state == nil)
     }
+  }
 }
 ```
 
-The surrounding view's `state` is optional and only exposes coherent State while
-ready. Declare exactly one `readyContent` method accepting `state`, `viewModel`,
-or both. Both the State parameter and `viewModel.state` are nonoptional prepared
-State. Request `bindings: ViewModelBindings<DashboardViewModel>` as an additional
-parameter for controls. Parameters can appear in any order; there are no implicit
-nonoptional model or binding properties.
+SwiftUI mounts an observation host. Its prepared child evaluates the authored
+body with non-optional `state`, `bindings`, `send` and `viewModel`. Swift keeps
+the ordinary initialisers. Keep helpers that read these inputs private.
 
-When integration needs the model, a separate State parameter is unnecessary:
+Use `send` for ordinary events and generated bindings for edits. A model
+method can provide an immediate answer to a control or run in a SwiftUI
+task that owns cancellation. A retained method may keep the model alive.
+Direct calls bypass the sender’s readiness check. The model must still
+validate its presentation and any result that arrives after suspension.
 
-```swift
-func readyContent(viewModel: DashboardViewModel) -> some View {
-  DashboardContent(state: viewModel.state, send: send)
-    .refreshable { await viewModel.handle(.refresh).wait() }
-}
-```
+Declare optional `pendingContent` and `failureContent` properties on the
+component. They can use ordinary inputs and local state. The first replaces
+the transparent placeholder during preparation. Use a view that mounts,
+such as `ProgressView()`. The `empty-pending-content` lint rule catches
+common empty branches. A fixed, stateless placeholder can use
+`private static let pendingContent = ProgressView()`. Use an instance
+property when the placeholder needs ordinary inputs. Keep model state
+out of both properties.
+The second property replaces the default unavailable view
+when observation fails. Show feature errors and retry controls in the
+prepared body. When observation pauses, the host shows a transparent view.
 
-The selected parameters do not change readiness or observation ownership.
+An optional `private func toolbar(_ status: Status) -> some ToolbarContent`
+stays on the host across phases. Its `status.state` is optional. Its
+`status.send` rejects actions while the owner is unavailable. A close button
+can always use SwiftUI’s native dismissal action.
 
-`send` returns the accepted action's completion, or `nil` when readiness rejects
-dispatch. It does not queue rejected actions. Supplied bindings reject writes
-from an ended observation generation. Domain admission and guarded dismissal
-remain feature responsibilities. Custom `pendingContent` and `failureContent`
-properties replace the default transparent preparation and generic unavailable
-views.
+The macro diagnoses visible early reads in the main declaration. The default
+`early-lazy-access` lint rule checks paths through extensions in the same
+file. Both follow direct and self-qualified references through uniquely named
+helpers. These are source checks, without compiler type information. They
+cannot establish readiness for all Swift code. Reading prepared inputs on an
+unprepared value violates a runtime precondition.
 
-Keep a view mounted on every path through `pendingContent`. The preparation
-task can fail to start if `EmptyView()` or a conditional produces no child.
-For a transparent placeholder, omit `pendingContent` to use `Color.clear`.
-Use `ProgressView()` for a visible indicator. The `empty-pending-content`
-lint rule checks common empty paths. Check custom views and data-dependent
-collections separately.
-
-The Content view is a pure function of State and the sender it is given. It does not resolve factories, subscribe to services, or construct dependencies. This keeps previews and rendering tests small.
+Keep a persistent parent outside an independently prepared child. For example,
+an editor can mount a secondary model with `.overlay { StartAgainView() }`.
+The editor stays in place even if the overlay fails. Repeating the editor
+in pending and prepared branches gives the two fields different SwiftUI
+identities. SwiftUI can reset their local state and cancel their tasks.
 
 ### Actions from rows and other descendants
 
-SwiftUI skips a view whose stored inputs compare as unchanged, and a closure
-rarely does: `{ send($0) }` captures the view that wrote it, so it changes
-whenever any of that view's inputs does, and a closure that wraps another
-closure does not compare as unchanged at all. A `ForEach` that forwards
-`onAction` therefore re-evaluates every row. Pass the generated `send` down as
-an ordinary input in place of the closure:
+Use a narrow closure when a child reports a specific event. Capture only
+the values it needs, for example `{ [send] in send(.refresh) }`. A closure
+that captures an entire component can retain its prepared model and cause
+extra body evaluations. A child that forwards several actions of the same
+type can store the stable sender directly.
 
 ```swift
-func readyContent(state: PaletteViewModel.State) -> some View {
+var body: some View {
   PaletteContent(state: state, send: send)
 }
 
@@ -187,8 +202,7 @@ struct PaletteRow: View {
 }
 ```
 
-`send` is the presentation's one ``ViewModelActionSender``. SwiftUI compares it
-by identity, so a view that stores it compares as unchanged. Wherever it is
+`send` is the presentation's one ``ViewModelActionSender``. Its identity remains stable for that presentation. Wherever it is
 called from, it drops the action and returns `nil` while the model is
 unprepared, paused or torn down. Teardown callbacks that must always run keep
 the explicit model.

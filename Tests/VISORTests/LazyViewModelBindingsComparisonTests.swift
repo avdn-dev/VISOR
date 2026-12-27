@@ -57,12 +57,9 @@ private struct ComparisonScreen: View {
   let driver: ComparisonDriver
   let counts: ComparisonCounts
 
-  func readyContent(
-    state _: ComparisonBindingsModel.State,
-    bindings: ViewModelBindings<ComparisonBindingsModel>,
-  ) -> some View {
-    counts.bindings = bindings
-    return VStack {
+  var body: some View {
+    let _ = counts.bindings = bindings
+    VStack {
       ComparisonTickRow(tick: driver.tick, counts: counts)
       ComparisonNamespaceRow(counts: counts, bindings: bindings)
       ComparisonBindingRow(counts: counts, isEnabled: bindings.isEnabled)

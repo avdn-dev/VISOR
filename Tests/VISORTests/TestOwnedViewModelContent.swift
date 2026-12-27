@@ -22,7 +22,7 @@ private struct TestOwnedViewModelContent<VM: ViewModel, Content: View, Pending: 
     .environment(ViewModelFactory { model })
   }
 
-  @State private var presentation = _LazyViewModelPresentation<VM>()
+  @_LazyViewModelState private var presentation: _LazyViewModelPresentation<VM>
 }
 
 @MainActor

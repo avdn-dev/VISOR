@@ -417,7 +417,7 @@ SwiftUI controls use model-owned bindings for properties selected by
 TextField("Search", text: viewModel.bindings.query)
 ```
 
-Inside `readyContent(state:bindings:)`, use the explicitly supplied bindings:
+Use the generated bindings in the prepared body.
 
 ```swift
 TextField("Search", text: bindings.query)
@@ -434,7 +434,7 @@ authored initialisers require no special preparation. See
 
 ## Structured SwiftUI ownership
 
-`@LazyViewModel` mounts one structured observation owner for its ViewModel identity. It reconciles every baseline projection and immediate reaction before invoking `readyContent`, supervises the running source lanes, and requests cancellation and joined teardown when ownership ends.
+`@LazyViewModel` mounts one structured observation owner for its ViewModel identity. It reconciles every baseline projection and immediate reaction before evaluating the prepared body, supervises the running source lanes, and requests cancellation and joined teardown when ownership ends.
 
 ViewModel retention, observation-session ownership, and producer ownership are separate lifetimes. Generated `@State` retains the ViewModel for the annotated view's SwiftUI structural identity. Within that identity, host State retains a lifetime object that owns the observation root task. The appearance task only starts that lifetime; its cancellation does not end observation. Reappearance restores a retained owner only while it holds the model’s current, non-releasing identity lease, then reconciles the current scene policy. A paused owner remains eligible; during restoration, rejected or released owners cannot displace the current owner. Restoration does not replace the model, restart healthy observation or clear infrastructure failures. Pausing or ending observation does not stop producer-owned channels or domain work; their owner manages that lifetime separately.
 
@@ -453,14 +453,13 @@ While an enabled owner is reconciling its initial source snapshots and immediate
 
 Declare `pendingContent` and `failureContent` properties when a feature needs
 custom preparation or infrastructure-failure presentation. Each is optional;
-the generated `content` slot supplies defaults when absent. Pending presentation
+the generated host supplies defaults when absent. Pending presentation
 also covers the first render before ViewModel construction.
 
-Keep persistent navigation titles, toolbar items and destination-owned navigation
-containers in an authored `body` around `content`. The outer body's optional
-`state` is nil while the model is unavailable. After full reconciliation,
-`readyContent` can receive nonoptional State directly or access it through its
-explicit `viewModel` parameter. Both signatures share the same readiness check.
+Put persistent titles and navigation containers on an ordinary parent.
+Declare `private func toolbar(_ status: Status) -> some ToolbarContent` on
+the lazy component for persistent controls. Use `status.state` and
+`status.send` there. The prepared body receives non-optional state.
 
 Use visible pending UI when preparation is expected to be perceptible, give it
 a meaningful accessibility label, and ensure failure presentation has an

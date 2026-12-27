@@ -9,6 +9,33 @@ import VISORTesting
 struct ActionCompletionTests {
 
   @Test
+  func `An explicit handle cancels one read without cancelling a write or its other waiters`() async throws {
+    let effects = ConcurrentEffects()
+    let operations = ControllableOperation<Int, Never>()
+    defer { operations.resolveAllInvocations(with: .success(0)) }
+    let read = operations.prepare()
+    let write = operations.prepare()
+    let refresh = effects.run { await operations.run(read) }
+    let accepted = effects.run { await operations.run(write) }
+    let both = ActionCompletion.all([refresh.completion, accepted.completion])
+    let waiter = Task { await both.wait() }
+    let secondWaiter = Task { await accepted.completion.wait() }
+    try await operations.waitUntilStarted(count: 2)
+    waiter.cancel()
+    refresh.cancel()
+    try await operations.waitUntilCancelled()
+    #expect(operations.cancelledCount == 1)
+    operations.resolve(read, with: .success(1))
+    await refresh.completion.wait()
+    #expect(operations.finishedCount == 1)
+    operations.resolve(write, with: .success(2))
+    await waiter.value
+    await secondWaiter.value
+    #expect(try await accepted.value() == 2)
+    #expect(operations.cancelledCount == 1)
+  }
+
+  @Test
   func `Completed values and empty compositions can be awaited repeatedly`() async {
     let completed = ActionCompletion.completed
     await completed.wait()

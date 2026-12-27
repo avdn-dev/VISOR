@@ -1,6 +1,6 @@
 # VISOR gateway boundary proof
 
-This downstream Swift 6.2 package verifies that the public
+This downstream package uses a Swift 6.2 manifest with the Swift 6.4 toolchain. It verifies that the public
 `VISORObservation` and `VISOR` APIs compile without package, SPI, or testable
 access. It covers both nonisolated and MainActor-by-default consumers in debug
 and release, including generated State routing, source-backed ViewModels,

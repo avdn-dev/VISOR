@@ -9,182 +9,65 @@ struct LazyViewModelMacroTests {
 
   // MARK: Internal
 
-  @Test
-  func `Authored body stays outside the generated readiness slot`() throws {
-    // Given
-    let source = """
-      struct Screen: View {
-        var body: some View { content.navigationTitle("Library") }
-        func readyContent(state: Model.State) -> some View { Text(state.title) }
-      }
-      """
-
-    // When
-    let (members, diagnostics) = try expand(source)
-
-    // Then
-    #expect(diagnostics.isEmpty)
-    #expect(!members.contains("var body:"))
-    #expect(members.contains("var state: Model.State?"))
-    #expect(members.contains("var content: some View"))
-    #expect(members.contains("readyContent(state: _visorModel.state)"))
-    #expect(members.contains("var send: VISOR.ViewModelActionSender<Model>"))
-    #expect(members.contains("_visorPresentation._visorActionSender"))
-    #expect(!members.contains("preconditionFailure"))
-    #expect(!members.contains("var viewModel:"))
-    #expect(!members.contains("var bindings:"))
-    #expect(members
-      .contains("@VISOR._LazyViewModelState private var _visorPresentation: VISOR._LazyViewModelPresentation<Model>"))
-    #expect(members.contains("presentation: _visorPresentation,"))
-    #expect(!members.contains("@State"))
-  }
-
   @Test(arguments: ["", "public ", "package ", "private ", "fileprivate "])
-  func `Default body has the access required by its view`(access: String) throws {
-    // Given
+  func `The mounted body has the access required by its view`(access: String) throws {
     let source = """
       \(access)struct Screen: View {
-        func readyContent(state: Model.State) -> some View { Text(state.title) }
+        var body: some View { Text(state.title) }
       }
       """
-
-    // When
-    let (members, diagnostics) = try expand(source)
-
-    // Then
-    #expect(diagnostics.isEmpty)
-    #expect(members.contains("var body: some View { content }"))
-    #expect(members.contains("public var body:") == (access == "public "))
-  }
-
-  @Test
-  func `Bindings and model integration are explicit ready parameters`() throws {
-    // Given
-    let source = """
-      struct Screen: View {
-        func readyContent(
-          bindings: ViewModelBindings<Model>, state: Model.State, viewModel: Model
-        ) -> some View { Toggle(state.title, isOn: bindings.enabled) }
-        var pendingContent: some View { ProgressView() }
-        var failureContent: some View { Text("Unavailable") }
-      }
-      """
-
-    // When
     let (members, diagnostics) = try expand(source, policy: ".pauseWhenInactive")
-
-    // Then
     #expect(diagnostics.isEmpty)
-    #expect(members.contains("readyContent(bindings: _visorBindings, state: _visorModel.state, viewModel: _visorModel)"))
-    #expect(members.contains("pending: { pendingContent }"))
-    #expect(members.contains("failure: { failureContent }"))
+    #expect(members.contains("typealias Body = VISOR._FlatHost<Self>"))
     #expect(members.contains("observationPolicy: .pauseWhenInactive"))
+    #expect(members.contains("private var state: Model.State"))
+    #expect(!members.contains("Model.State?"))
+    #expect(members.contains("private var bindings: VISOR.ViewModelBindings<Model>"))
+    #expect(members.contains("private var send: VISOR.ViewModelActionSender<Model>"))
+    #expect(members.contains("private var viewModel: Model"))
+    #expect(!members.contains("var content:"))
+    #expect(!members.contains("_visorScenePhase"))
+    let prefix = ["public ", "package "].contains(access) ? access : ""
+    #expect(members.contains("\(prefix)func _visorMount()"))
+    #expect(members.contains("\(prefix)typealias Body ="))
   }
 
-  @Test(arguments: [
-    ("viewModel: Model", "viewModel: _visorModel"),
-    ("viewModel model: Model", "viewModel: _visorModel"),
-    ("viewModel: Model, bindings: ViewModelBindings<Model>", "viewModel: _visorModel, bindings: _visorBindings"),
-    ("bindings: ViewModelBindings<Model>, viewModel: Model", "bindings: _visorBindings, viewModel: _visorModel"),
-  ])
-  func `Model access does not require a redundant state parameter`(parameters: String, arguments: String) throws {
-    // Given
-    let source = "struct Screen: View { func readyContent(\(parameters)) -> some View { Text(\"Ready\") } }"
-
-    // When
-    let (members, diagnostics) = try expand(source)
-
-    // Then
-    #expect(diagnostics.isEmpty)
-    #expect(members.contains("readyContent(\(arguments))"))
-    #expect(!members.contains("state: _visorModel.state"))
-    #expect(members.contains("var state: Model.State?"))
-  }
-
-  @Test
-  func `Overloaded ready methods remain ambiguous and are rejected`() throws {
-    // Given
-    let source = """
-      struct Screen: View {
-        func readyContent(state: Model.State) -> some View { Text(state.title) }
-        func readyContent(viewModel: Model) -> some View { Text(viewModel.state.title) }
-      }
-      """
-
-    // When
-    let (members, diagnostics) = try expand(source)
-
-    // Then
-    #expect(members.isEmpty)
-    #expect(diagnostics.count == 1)
-    #expect(diagnostics.first?.contains("exactly one readyContent method") == true)
-  }
-
-  @Test
-  func `Bindings alone diagnose the required state or model parameter`() throws {
-    // Given
-    let source = """
-      struct Screen: View {
-        func readyContent(bindings: ViewModelBindings<Model>) -> some View {
-          Toggle("Enabled", isOn: bindings.enabled)
-        }
-      }
-      """
-
-    // When
-    let (members, diagnostics) = try expand(source)
-
-    // Then
-    #expect(members.isEmpty)
-    #expect(diagnostics.count == 1)
-    #expect(diagnostics.first?.contains("state or viewModel") == true)
-  }
-
-  @Test(arguments: ["state", "bindings", "viewModel", "content", "send", "_visorPresentation"])
-  func `Reserved members are rejected instead of leaving ambiguous aliases`(name: String) throws {
-    // Given
-    let source = """
+  @Test(arguments: ["Body", "Status", "bindings", "state", "send", "viewModel", "_visorPresentation", "_visorScenePhase"])
+  func `Generated names have a diagnostic`(_ name: String) throws {
+    let (members, diagnostics) = try expand("""
       struct Screen: View {
         var \(name) = 1
-        func readyContent(state: Model.State) -> some View { Text("") }
+        var body: some View { Text("Ready") }
       }
-      """
-
-    // When
-    let (members, diagnostics) = try expand(source)
-
-    // Then
+      """)
     #expect(members.isEmpty)
     #expect(diagnostics.count == 1)
-    #expect(diagnostics.first?.contains("reserves '\(name)'") == true)
+    #expect(diagnostics.first?.contains("reserves") == true)
   }
 
-  @Test(arguments: [
-    "var readyContent: some View { Text(\"\") }",
-    "func readyContent() -> some View { Text(\"\") }",
-    "func readyContent(state: Model.State) async -> some View { Text(\"\") }",
-    "func readyContent(state: Model.State) throws -> some View { Text(\"\") }",
-    "static func readyContent(state: Model.State) -> some View { Text(\"\") }",
-    "func readyContent(state: Model.State, unexpected: Int) -> some View { Text(\"\") }",
-    "func readyContent(state: Model.State, bindings: Int = 0) -> some View { Text(\"\") }",
-    "func readyContent(viewModel: Model) async -> some View { Text(\"\") }",
-    "func readyContent(viewModel: Model) throws -> some View { Text(\"\") }",
-    "static func readyContent(viewModel: Model) -> some View { Text(\"\") }",
-    "func readyContent(viewModel: Model, unexpected: Int) -> some View { Text(\"\") }",
-    "func readyContent(viewModel first: Model, viewModel second: Model) -> some View { Text(\"\") }",
-    "func readyContent(viewModel: Model = Model()) -> some View { Text(\"\") }",
-  ])
-  func `Invalid ready declarations receive an actionable diagnostic`(declaration: String) throws {
-    // Given
-    let source = "struct Screen: View { \(declaration) }"
+  @Test
+  func `A component can use content as a regular input`() throws {
+    let (members, diagnostics) = try expand("""
+      struct Screen: View {
+        let content: Text
+        var body: some View { content }
+      }
+      """)
+    #expect(diagnostics.isEmpty)
+    #expect(members.contains("pending: { SwiftUI.Color.clear }"))
+    #expect(members.contains("SwiftUI.ContentUnavailableView"))
+  }
 
-    // When
-    let (members, diagnostics) = try expand(source)
-
-    // Then
+  @Test
+  func `A method without a body gets migration guidance`() throws {
+    let (members, diagnostics) = try expand("""
+      struct Screen: View {
+        func readyContent(state: Model.State) -> some View { Text(state.title) }
+      }
+      """)
     #expect(members.isEmpty)
     #expect(diagnostics.count == 1)
-    #expect(diagnostics.first?.contains("readyContent") == true)
+    #expect(diagnostics.first?.contains("Move readyContent into var body") == true)
   }
 
   // MARK: Private

@@ -104,7 +104,7 @@ import VISOR
 @LazyViewModel(Editor.self)
 struct EditorScreen: View {
   var pendingContent: some View { EmptyView() }
-  func readyContent(state: Editor.State) -> some View { Text(state.title) }
+  var body: some View { Text(state.title) }
 }
 SWIFT
 cat > "$fixture/Tests/FeatureTests/FreshID.swift" <<'SWIFT'

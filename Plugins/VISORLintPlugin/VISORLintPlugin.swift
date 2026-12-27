@@ -6,7 +6,7 @@ import PackagePlugin
 @main
 struct VISORLintPlugin: CommandPlugin {
   func performCommand(context: PluginContext, arguments: [String]) async throws {
-    let tool = try context.tool(named: "VISORLint")
+    let tool = try context.tool(named: "visor-lint")
     let packageDirectory = context.package.directoryURL
     var batches = [[String]]()
     if arguments.allSatisfy({ $0 == "--idioms" }) {

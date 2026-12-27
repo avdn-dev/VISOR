@@ -77,18 +77,18 @@ struct GuidanceTests {
       @VISOR.LazyViewModel(Player.self) struct Screen {
         let other: Player
         var body: some View {
-          content.toolbar { Item(bindings: VISOR.ViewModelBindings<Player>.init(other)) }
+          Item(bindings: VISOR.ViewModelBindings<Player>.init(other))
         }
-        func readyContent(viewModel player: Player) -> some View {
+        private var child: some View {
           Form {
-            Item(bindings: ViewModelBindings(player))
-            Item(bindings: VISOR.ViewModelBindings<Player>.init(player))
-            Item(bindings: player.bindings)
+            Item(bindings: ViewModelBindings(viewModel))
+            Item(bindings: VISOR.ViewModelBindings<Player>.init(viewModel))
+            Item(bindings: viewModel.bindings)
             Item(bindings: other.bindings)
             Item(bindings: ViewModelBindings(other))
-            Item(bindings: Another.ViewModelBindings(player))
+            Item(bindings: Another.ViewModelBindings(viewModel))
             Item(bindings: ViewModelBindings(self.other))
-            Item(bindings: ViewModelBindings(player.child))
+            Item(bindings: ViewModelBindings(viewModel.child))
           }
         }
         func prepare() { _ = ViewModelBindings(other) }
@@ -105,7 +105,7 @@ struct GuidanceTests {
     let source = """
       import VISOR
       @LazyViewModel(Player.self) struct Screen {
-        func readyContent(viewModel: Player) -> some View {
+        var body: some View {
           ForEach(players) { viewModel in
             Item(bindings: viewModel.bindings)
             Item(bindings: ViewModelBindings(viewModel))
@@ -159,7 +159,7 @@ struct GuidanceTests {
         }
       }
       @LazyViewModel(Player.self) struct Screen {
-        func readyContent(viewModel: Player) -> some View { ViewModelBindings(viewModel) }
+        var body: some View { ViewModelBindings(viewModel) }
       }
       """
     #expect(lint(source).isEmpty)

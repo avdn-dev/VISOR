@@ -360,48 +360,61 @@ private struct PresentationProbe: NSViewRepresentable {
     return NSView()
   }
 
-  func updateNSView(_: NSView, context _: Context) {
-    report(title)
-  }
+  /// SwiftUI can update the outgoing branch after it mounts the next one.
+  /// This probe reports the initial title of each newly mounted branch.
+  func updateNSView(_: NSView, context _: Context) { }
 }
 
 @MainActor
 @LazyViewModel(PresentationModel.self)
 private struct PresentationScreen: View {
+
+  // MARK: Internal
+
   let shell: (String?) -> Void
   let pending: () -> Void
   let ready: () -> Void
   let failed: () -> Void
 
-  var body: some View {
-    content
-      .navigationTitle(state?.title ?? "Library")
-      .toolbar {
-        Button("Enable") { send(.enabledChanged(true)) }
-          .disabled(state == nil)
-      }
-      .background(PresentationProbe(title: state?.title, report: shell))
-  }
-
   var pendingContent: some View {
     Text("Preparing")
-      .background(PresentationProbe(title: nil, report: { _ in pending() }))
+      .background(PresentationProbe(title: nil) { title in
+        shell(title)
+        pending()
+      })
   }
 
   var failureContent: some View {
     Text("Unavailable")
-      .onAppear(perform: failed)
+      .background(PresentationProbe(title: nil) { title in
+        shell(title)
+        failed()
+      })
   }
 
-  func readyContent(viewModel: PresentationModel) -> some View {
+  var body: some View {
     Text(viewModel.state.title)
-      .onAppear(perform: ready)
+      .navigationTitle(state.title)
+      .background(PresentationProbe(title: state.title) { title in
+        shell(title)
+        ready()
+      })
   }
+
+  // MARK: Private
+
+  private func toolbar(_ status: Status) -> some ToolbarContent {
+    ToolbarItem {
+      Button("Enable") { status.send(.enabledChanged(true)) }
+        .disabled(status.state == nil)
+    }
+  }
+
 }
 
 extension LazyViewModelPresentationTests {
   @Test(.timeLimit(.minutes(1)))
-  func `Authored presentation and pending content exist before model construction and survive failure`() async throws {
+  func `The presentation renders pending content before creation and switches to failure after termination`() async throws {
     // Given
     let channel = ObservationChannel("Prepared library")
     let preparation = ControllableOperation<Void, Never>()
