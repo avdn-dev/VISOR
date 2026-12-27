@@ -21,17 +21,24 @@ extension UsageVisitor {
         if
           let function = member.decl.as(FunctionDeclSyntax.self),
           function.name.text == "toolbar", function.signature.parameterClause.parameters.count == 1,
-          function.signature.parameterClause.parameters.first?.type.trimmedDescription == "Status"
+          let parameter = function.signature.parameterClause.parameters.first, isToolbarStatus(parameter.type)
         {
-          misplaced(function.name)
+          warn(
+            Syntax(function.name),
+            "misplaced-lazy-presentation",
+            "Declare `private func toolbar(_ status: Status)` in `\(view.name.text)` so @LazyViewModel can mount the toolbar.",
+          )
         } else if let property = member.decl.as(VariableDeclSyntax.self) {
           for binding in property.bindings {
             guard
               let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier,
-              ["pendingContent", "failureContent"].contains(name.text),
-              binding.accessorBlock != nil, binding.typeAnnotation?.type.words.last == "View"
+              ["pendingContent", "failureContent"].contains(name.text)
             else { continue }
-            misplaced(name)
+            warn(
+              Syntax(name),
+              "misplaced-lazy-presentation",
+              "Move `\(name.text)` into `\(view.name.text)` so @LazyViewModel can include it in the mounted view.",
+            )
           }
         }
       }
@@ -40,12 +47,17 @@ extension UsageVisitor {
       report(Syntax(finding.reference), "early-lazy-access", finding.message)
     }
 
-    func misplaced(_ name: TokenSyntax) {
-      warn(
-        Syntax(name),
-        "misplaced-lazy-presentation",
-        "Move `\(name.text)` into `\(view.name.text)` so @LazyViewModel can include it in the mounted view.",
-      )
+    func isToolbarStatus(_ type: TypeSyntax) -> Bool {
+      if type.words == ["Status"] { return true }
+      let path: [String]
+      if let identifier = type.as(IdentifierTypeSyntax.self), identifier.genericArgumentClause?.arguments.count == 1 {
+        path = [identifier.name.text]
+      } else if let member = type.as(MemberTypeSyntax.self), member.genericArgumentClause?.arguments.count == 1 {
+        path = member.baseType.words + [".", member.name.text]
+      } else {
+        return false
+      }
+      return types.matches(path, module: "VISOR", name: "LazyViewModelStatus")
     }
   }
 }

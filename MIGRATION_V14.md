@@ -89,7 +89,9 @@ SettingsRow(caption: "Enabled")
 ```
 
 Keep explicit `View` conformance and the usual memberwise or custom
-initialiser. A public component can use `public var body: some View`.
+initialiser. If you isolate the conformance itself, keep `@MainActor View`
+or `@MainActor SwiftUI.View`. VISOR uses the same isolation for its generated
+conformance. A public component can use `public var body: some View`.
 Use a shorthand getter without an explicit `get` block. Remove any custom
 `Body` alias. Rename stored inputs that clash with the generated names.
 
@@ -103,7 +105,11 @@ Use a shorthand getter without an explicit `get` block. Remove any custom
 | `body` and its private helpers | Non-optional `state`, `bindings`, `send` and `viewModel` |
 | Parent or router | Navigation, presentations and work that must outlive prepared UI |
 
-Declare the optional toolbar and placeholders in the component declaration.
+Declare the optional toolbar and placeholders inside the component struct.
+The macro cannot see members in extensions. Use properties for `pendingContent`
+and `failureContent`. The compiler diagnoses methods with these names.
+Use `private func toolbar(_ status: Status)` for persistent controls.
+
 A stored static placeholder suits fixed content. When a modifier returns
 `some View`, give the stored property an explicit opaque type so Swift can
 accept the initialiser.

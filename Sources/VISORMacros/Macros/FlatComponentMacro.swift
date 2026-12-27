@@ -8,22 +8,22 @@ import VISORComponentSyntax
 
 extension LazyViewModelMacro: MemberAttributeMacro, ExtensionMacro {
   public static func expansion(
-    of _: AttributeSyntax,
+    of node: AttributeSyntax,
     attachedTo declaration: some DeclGroupSyntax,
     providingAttributesFor member: some DeclSyntaxProtocol,
     in context: some MacroExpansionContext,
   ) throws -> [AttributeSyntax] {
-    guard let view = declaration.as(StructDeclSyntax.self), FlatComponentMacro.isFlat(view) else { return [] }
     if
       let property = member.as(VariableDeclSyntax.self),
-      property.bindings.first?.pattern.trimmedDescription == "body"
+      property.bindings.first?.pattern.trimmedDescription == "body",
+      FlatComponentDeclaration(node, declaration) != nil
     {
       var attributes = [AttributeSyntax]()
       if !property.attributes.contains(where: { $0.trimmedDescription.hasSuffix("ViewBuilder") }) {
         attributes.append("@SwiftUI.ViewBuilder")
       }
       // Swift already diagnoses incomplete syntax. Expanding it would parse the same mistake twice.
-      if !property.hasError, !FlatComponentMacro.isPrivate(property), FlatComponentMacro.supportsGuard(property) {
+      if !property.hasError, !FlatComponentDeclaration.isPrivate(property), FlatComponentDeclaration.supportsGuard(property) {
         if
           let accessors = property.bindings.first?.accessorBlock,
           case .getter(let statements) = accessors.accessors,
@@ -41,7 +41,8 @@ extension LazyViewModelMacro: MemberAttributeMacro, ExtensionMacro {
     }
     if
       let method = member.as(FunctionDeclSyntax.self), method.name.text == "toolbar",
-      !method.attributes.contains(where: { $0.trimmedDescription.hasSuffix("ToolbarContentBuilder") })
+      !method.attributes.contains(where: { $0.trimmedDescription.hasSuffix("ToolbarContentBuilder") }),
+      FlatComponentDeclaration(node, declaration) != nil
     {
       return ["@SwiftUI.ToolbarContentBuilder"]
     }
@@ -49,23 +50,29 @@ extension LazyViewModelMacro: MemberAttributeMacro, ExtensionMacro {
   }
 
   public static func expansion(
-    of _: AttributeSyntax,
+    of node: AttributeSyntax,
     attachedTo declaration: some DeclGroupSyntax,
     providingExtensionsOf type: some TypeSyntaxProtocol,
     conformingTo _: [TypeSyntax],
     in _: some MacroExpansionContext,
   ) throws -> [ExtensionDeclSyntax] {
-    guard let view = declaration.as(StructDeclSyntax.self), FlatComponentMacro.isFlat(view) else { return [] }
-    if FlatComponentMacro.declaresView(view) {
+    guard let component = FlatComponentDeclaration(node, declaration) else { return [] }
+    if let conformance = component.viewConformance {
+      if conformance.isMainActor {
+        return [try ExtensionDeclSyntax("extension \(type): @MainActor VISOR._FlatComponent {}")]
+      }
       return [try ExtensionDeclSyntax("extension \(type): VISOR._FlatComponent {}")]
     }
     return [try ExtensionDeclSyntax("extension \(type): @MainActor SwiftUI.View, @MainActor VISOR._FlatComponent {}")]
   }
 }
 
-// MARK: - FlatComponentMacro
+// MARK: - FlatComponentDeclaration
 
-enum FlatComponentMacro {
+extension FlatComponentDeclaration {
+
+  // MARK: Internal
+
   static func isPrivate(_ body: VariableDeclSyntax) -> Bool {
     body.modifiers.contains { $0.name.text == "private" && $0.detail == nil }
   }
@@ -80,20 +87,7 @@ enum FlatComponentMacro {
     return result.someOrAnySpecifier.text == "some"
   }
 
-  static func declaresView(_ view: StructDeclSyntax) -> Bool {
-    view.inheritanceClause?.inheritedTypes.contains { $0.type.trimmedDescription.split(separator: ".").last == "View" } == true
-  }
-
-  static func isFlat(_ view: StructDeclSyntax) -> Bool {
-    !view.memberBlock.members.contains { $0.decl.as(FunctionDeclSyntax.self)?.name.text == "readyContent" }
-  }
-
-  static func members(
-    _ view: StructDeclSyntax,
-    model: String,
-    policy: String,
-    context: some MacroExpansionContext,
-  ) -> [DeclSyntax] {
+  func members(in context: some MacroExpansionContext) -> [DeclSyntax] {
     func reject(_ node: some SyntaxProtocol, _ message: String, makePrivateAt token: TokenSyntax? = nil) {
       var fixes = [FixIt]()
       if let token {
@@ -105,57 +99,19 @@ enum FlatComponentMacro {
       }
       context.diagnose(Diagnostic(node: node, message: ComponentDiagnostic(message: message), fixIts: fixes))
     }
-    guard
-      let body = view.memberBlock.members.compactMap({ $0.decl.as(VariableDeclSyntax.self) })
-        .first(where: { $0.bindings.first?.pattern.trimmedDescription == "body" }),
-      let binding = body.bindings.first,
-      binding.accessorBlock != nil,
-      binding.typeAnnotation != nil
-    else {
-      reject(view.name, "Declare var body: some View for the prepared UI.")
-      return []
-    }
-    if !isPrivate(body), !supportsGuard(body) {
+    if !Self.isPrivate(body), !Self.supportsGuard(body), let binding = body.bindings.first {
       reject(
         binding.pattern,
         "Use var body: some View { … } without an explicit get block, or make the prepared body private.",
       )
     }
-    for reserved in [
-      "Body",
-      "Status",
-      "state",
-      "viewModel",
-      "send",
-      "bindings",
-      "_VisorPrepared",
-      "_visorMount",
-      "_visorInputs",
-      "_visorPresentation",
-      "_visorScenePhase",
-    ]
-      where view.hasMemberNamed(reserved)
-    {
-      reject(view.name, "@LazyViewModel reserves `\(reserved)` for the prepared component.")
-      return []
-    }
     for access in PreparedAccess.find(in: view) {
       reject(access.reference, access.message, makePrivateAt: access.privateInsertion)
     }
-    let toolbar = view.hasMemberNamed("toolbar")
-    if toolbar {
-      let methods = view.memberBlock.members.compactMap { $0.decl.as(FunctionDeclSyntax.self) }
-        .filter { $0.name.text == "toolbar" }
-      guard
-        methods.count == 1, let method = methods.first,
-        method.modifiers.contains(where: { $0.name.text == "private" }),
-        method.signature.parameterClause.parameters.count == 1,
-        let parameter = method.signature.parameterClause.parameters.first,
-        parameter.firstName.text == "_", parameter.type.trimmedDescription == "Status"
-      else {
-        reject(view.name, "Declare persistent controls as private func toolbar(_ status: Status) -> some ToolbarContent.")
-        return []
-      }
+    let toolbar = view.firstMemberName(in: ["toolbar"])
+    let mountToolbar = toolbar != nil && hasValidToolbar
+    if let toolbar, !mountToolbar {
+      reject(toolbar, "Declare persistent controls as private func toolbar(_ status: Status) -> some ToolbarContent.")
     }
     let level = accessLevel(of: view)
     let access = ["public", "package"].contains(level) ? level + " " : ""
@@ -167,12 +123,15 @@ enum FlatComponentMacro {
         else { continue }
         return property.modifiers.contains { $0.name.text == "static" } ? "Self.\(name)" : name
       }
+      if let misplaced = view.firstMemberName(in: [name]) {
+        reject(misplaced, "Declare \(name) as a view property, for example var \(name): some View { … }.")
+      }
       return nil
     }
     let pending = placeholder("pendingContent") ?? "SwiftUI.Color.clear"
     let failure = placeholder("failureContent") ??
       #"SwiftUI.ContentUnavailableView("Unable to Load", systemImage: "exclamationmark.triangle", description: SwiftUI.Text("This screen could not be prepared."))"#
-    let controls = toolbar
+    let controls = mountToolbar
       ? """
         .toolbar {
           self.toolbar(Status(
@@ -182,8 +141,7 @@ enum FlatComponentMacro {
         }
         """
       : ""
-    let plainView = view.inheritanceClause?.inheritedTypes.contains { $0.type.trimmedDescription == "View" } == true
-    let childView = plainView ? "View" : "SwiftUI.View"
+    let childView = viewConformance?.isQualified == false ? "View" : "SwiftUI.View"
     var result: [DeclSyntax] = [
       "\(raw: access)typealias Body = VISOR._FlatHost<Self>",
       "@VISOR._LazyViewModelState private var _visorPresentation: VISOR._LazyViewModelPresentation<\(raw: model)>",
@@ -217,11 +175,48 @@ enum FlatComponentMacro {
       }
       """,
     ]
-    if toolbar {
-      result.append("private typealias Status = VISOR.LazyViewModelStatus<\(raw: model)>")
+    if toolbar != nil {
+      // Keep the parameter type available while the developer corrects the signature.
+      let visibility = mountToolbar ? "private " : ""
+      result.append("\(raw: visibility)typealias Status = VISOR.LazyViewModelStatus<\(raw: model)>")
+    }
+    if mountToolbar {
       result.append("@SwiftUI.Environment(\\.scenePhase) private var _visorScenePhase")
     }
     return result
+  }
+
+  // MARK: Fileprivate
+
+  fileprivate var viewConformance: (isQualified: Bool, isMainActor: Bool)? {
+    guard let inherited = view.inheritanceClause?.inheritedTypes else { return nil }
+    for entry in inherited {
+      let attributed = entry.type.as(AttributedTypeSyntax.self)
+      let base = attributed?.baseType ?? entry.type
+      let qualified = base.as(MemberTypeSyntax.self)?.name.text == "View"
+      guard qualified || base.as(IdentifierTypeSyntax.self)?.name.text == "View" else { continue }
+      let isolated = attributed?.attributes.contains {
+        $0.as(AttributeSyntax.self)?.attributeName.trimmedDescription.split(separator: ".").last == "MainActor"
+      } == true
+      return (qualified, isolated)
+    }
+    return nil
+  }
+
+  // MARK: Private
+
+  private var hasValidToolbar: Bool {
+    let methods = view.memberBlock.members.compactMap { $0.decl.as(FunctionDeclSyntax.self) }
+      .filter { $0.name.text == "toolbar" }
+    guard
+      methods.count == 1, let method = methods.first,
+      method.modifiers.contains(where: { $0.name.text == "private" }),
+      !method.modifiers.contains(where: { ["static", "mutating"].contains($0.name.text) }),
+      method.signature.effectSpecifiers == nil,
+      method.signature.parameterClause.parameters.count == 1,
+      let parameter = method.signature.parameterClause.parameters.first
+    else { return false }
+    return parameter.firstName.text == "_" && parameter.type.trimmedDescription == "Status"
   }
 }
 

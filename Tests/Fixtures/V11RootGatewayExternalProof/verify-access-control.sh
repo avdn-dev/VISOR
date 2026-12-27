@@ -123,6 +123,30 @@ verify_probe_compiles RootObservationAccessControlProbe
 
 run_rejected_batch \
   RootGatewayAccessControlProbe \
+  "lazy view declarations" \
+  -DVISOR_PROBE_LAZY_DECLARATIONS
+
+for diagnostic in \
+  'Declare persistent controls as private func toolbar(_ status: Status)' \
+  'Declare pendingContent as a view property' \
+  'Declare failureContent as a view property' \
+  '@LazyViewModel reserves `state`'
+do
+  case "$probe_output" in
+    *"error: $diagnostic"*) ;;
+    *) report_missing_diagnostic "$diagnostic" ;;
+  esac
+done
+
+# Count compiler headers only. The source excerpts repeat the messages.
+if [ "$(printf '%s\n' "$probe_output" | grep -c ': error:')" -ne 4 ]; then
+  echo "Expected one error per invalid lazy view declaration, without follow-on errors." >&2
+  echo "$probe_output" >&2
+  exit 1
+fi
+
+run_rejected_batch \
+  RootGatewayAccessControlProbe \
   "gateway access-control probes" \
   -DVISOR_PROBE_LAZY_VIEW_MODEL \
   -DVISOR_PROBE_FIELD_NAME \

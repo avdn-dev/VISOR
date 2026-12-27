@@ -9,22 +9,22 @@ extension StructDeclSyntax {
 
 extension DeclGroupSyntax {
   func hasMemberNamed(_ name: String) -> Bool {
-    memberBlock.members.contains { member in
+    firstMemberName(in: [name]) != nil
+  }
+
+  func firstMemberName(in names: Set<String>) -> TokenSyntax? {
+    for member in memberBlock.members {
       if let variable = member.decl.as(VariableDeclSyntax.self) {
-        return variable.bindings.contains { binding in
-          binding.pattern.as(IdentifierPatternSyntax.self)?
-            .identifier.text == name
+        for binding in variable.bindings {
+          if let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier, names.contains(name.text) {
+            return name
+          }
         }
+      } else if let declaration = member.decl.asProtocol(NamedDeclSyntax.self), names.contains(declaration.name.text) {
+        return declaration.name
       }
-      if let function = member.decl.as(FunctionDeclSyntax.self) {
-        return function.name.text == name
-      }
-      if let type = member.decl.as(StructDeclSyntax.self) { return type.name.text == name }
-      if let type = member.decl.as(ClassDeclSyntax.self) { return type.name.text == name }
-      if let type = member.decl.as(EnumDeclSyntax.self) { return type.name.text == name }
-      if let type = member.decl.as(TypeAliasDeclSyntax.self) { return type.name.text == name }
-      return false
     }
+    return nil
   }
 }
 

@@ -73,6 +73,24 @@ private struct PreferenceLabel: SwiftUI.View {
   }
 }
 
+// MARK: - IsolatedPreferenceRow
+
+@LazyViewModel(NonisolatedBindingViewModel.self)
+private struct IsolatedPreferenceRow: @MainActor View {
+  var body: some View {
+    Text(state.displayOnly)
+  }
+}
+
+// MARK: - QualifiedIsolatedPreferenceRow
+
+@LazyViewModel(NonisolatedBindingViewModel.self)
+private struct QualifiedIsolatedPreferenceRow: @MainActor SwiftUI.View {
+  var body: some View {
+    Text(state.displayOnly)
+  }
+}
+
 // MARK: - FlatComponentTests
 
 @MainActor
@@ -106,6 +124,16 @@ struct FlatComponentTests {
 
     #expect(bodyType(PreferenceRow.self) == ObjectIdentifier(VISOR._FlatHost<PreferenceRow>.self))
     #expect(bodyType(PreferenceLabel.self) == ObjectIdentifier(VISOR._FlatHost<PreferenceLabel>.self))
+  }
+
+  @Test
+  func `A MainActor View conformance dispatches body through the lifecycle host`() {
+    func bodyType(_ component: some View) -> ObjectIdentifier {
+      ObjectIdentifier(type(of: component.body))
+    }
+
+    #expect(bodyType(IsolatedPreferenceRow()) == ObjectIdentifier(VISOR._FlatHost<IsolatedPreferenceRow>.self))
+    #expect(bodyType(QualifiedIsolatedPreferenceRow()) == ObjectIdentifier(VISOR._FlatHost<QualifiedIsolatedPreferenceRow>.self))
   }
 
   // MARK: Private

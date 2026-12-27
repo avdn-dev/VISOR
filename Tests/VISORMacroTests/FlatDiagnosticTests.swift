@@ -25,6 +25,22 @@ struct FlatDiagnosticTests {
     #expect(result.members.contains("failure: { failureContent }"))
   }
 
+  @Test(arguments: ["pendingContent", "failureContent"], ["", "static "])
+  func `Placeholder methods receive a diagnostic on their name`(name: String, modifier: String) throws {
+    let result = try expand("""
+      struct Editor: View {
+        var body: some View { Text(state.title) }
+        private \(modifier)func \(name)() -> some View { Text("Draft") }
+      }
+      """)
+    #expect(result.diagnostics.count == 1)
+    let diagnostic = try #require(result.diagnostics.first)
+    #expect(diagnostic.diagMessage.severity == .error)
+    #expect(diagnostic.node.trimmedDescription == name)
+    #expect(diagnostic.message.contains("Declare \(name) as a view property"))
+    #expect(result.members.contains("_visorMount()"))
+  }
+
   @Test(arguments: ["pendingContent", "failureContent"])
   func `An unprepared view cannot read the prepared viewModel`(property: String) throws {
     let source = """
@@ -121,6 +137,62 @@ struct FlatDiagnosticTests {
     #expect(generated.contains("SwiftUI.View") == inheritance.isEmpty)
   }
 
+  @Test(arguments: ["@MainActor", "@preconcurrency"], ["View", "SwiftUI.View"])
+  func `An attributed View conformance keeps its isolation and namespace`(attribute: String, type: String) throws {
+    let source = """
+      struct Editor: \(attribute) \(type) {
+        var body: some View { Text(state.title) }
+      }
+      """
+    let result = try expand(source)
+    #expect(result.diagnostics.isEmpty)
+    #expect(result.members.contains("private struct _VisorPrepared: \(type)"))
+    let isolation = attribute == "@MainActor" ? "@MainActor " : ""
+    #expect(try conformances(source) == ["extension Editor: \(isolation)VISOR._FlatComponent {}"])
+  }
+
+  @Test(arguments: [
+    "private func toolbar(status: Status)",
+    "func toolbar(_ status: Status)",
+    "private static func toolbar(_ status: Status)",
+    "private mutating func toolbar(_ status: Status)",
+    "private func toolbar(_ status: Status) async",
+    "private func toolbar(_ status: Status) throws",
+  ])
+  func `An invalid toolbar keeps Status and the body guard without mounting controls`(_ signature: String) throws {
+    let source = """
+      struct Editor: View {
+        var body: some View { Text(state.title) }
+        \(signature) -> some ToolbarContent { ToolbarItem { Text("Draft") } }
+      }
+      """
+    let result = try expand(source)
+    #expect(result.diagnostics.count == 1)
+    #expect(result.diagnostics.first?.message.contains("private func toolbar(_ status: Status)") == true)
+    #expect(result.members.contains("typealias Status = VISOR.LazyViewModelStatus<Model>"))
+    #expect(result.members.contains("private var _visorInputs"))
+    #expect(!result.members.contains("self.toolbar("))
+    #expect(!result.members.contains("_visorScenePhase"))
+    #expect(try bodyAttributes(source).contains { $0.hasPrefix("@VISOR._PreparedViewBody(") })
+    #expect(try conformances(source).count == 1)
+  }
+
+  @Test
+  func `A reserved input leaves no references to missing generated members`() throws {
+    let source = """
+      struct Editor: View {
+        var body: some View { Text(state) }
+        let state: String
+      }
+      """
+    let result = try expand(source)
+    #expect(result.diagnostics.count == 1)
+    #expect(result.diagnostics.first?.node.trimmedDescription == "state")
+    #expect(result.members.isEmpty)
+    #expect(try bodyAttributes(source).isEmpty)
+    #expect(try conformances(source).isEmpty)
+  }
+
   @Test
   func `The removed readyContent form reports one migration diagnostic`() throws {
     let source = """
@@ -178,6 +250,8 @@ struct FlatDiagnosticTests {
     let result = try expand(source)
     #expect(result.diagnostics.count == 1)
     #expect(result.diagnostics.first?.message.contains(expected) == true)
+    #expect(result.members.isEmpty)
+    #expect(try conformances(source).isEmpty)
   }
 
   @Test

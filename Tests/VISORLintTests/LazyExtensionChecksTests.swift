@@ -4,7 +4,7 @@ import Foundation
 import Testing
 @testable import VISORLintRules
 
-private let viewConformances = ["", ": View", ": SwiftUI.View"]
+private let viewConformances = ["", ": View", ": SwiftUI.View", ": @MainActor View", ": @MainActor SwiftUI.View"]
 
 // MARK: - LazyExtensionChecksTests
 
@@ -101,6 +101,11 @@ struct LazyExtensionChecksTests {
   @Test(arguments: viewConformances, [
     "var pendingContent: some View { ProgressView() }",
     "var failureContent: some View { Text(label) }",
+    "private static let pendingContent = ProgressView()",
+    "private static let failureContent = Text(\"Unavailable\")",
+    "private static let pendingContent: some View = ProgressView().padding()",
+    "private var pendingContent: SwiftUI.Text { Text(label) }",
+    "private var failureContent: Text { Text(label) }",
     "private func toolbar(_ status: Status) -> some ToolbarContent { ToolbarItem { Text(label) } }",
   ])
   func `Presentation declarations belong in the main type`(conformance: String, declaration: String) {
@@ -123,9 +128,61 @@ struct LazyExtensionChecksTests {
       let findings = lint(misplaced, includeIdioms: idioms)
       #expect(findings.map(\.rule) == ["misplaced-lazy-presentation"])
       #expect(findings.first?.severity == .warning)
+      #expect(findings.first?.line == 9)
       let correct = source.replacingOccurrences(of: "INSERT_MEMBER", with: declaration)
         .replacingOccurrences(of: "INSERT_EXTENSION", with: "")
       #expect(lint(correct, includeIdioms: idioms).isEmpty)
+    }
+  }
+
+  @Test(arguments: ["LazyViewModelStatus<Model>", "VISOR.LazyViewModelStatus<Feature.Model>"])
+  func `A toolbar in an extension needs the generated Status hook in the component`(status: String) {
+    let source = """
+      import VISOR
+      @LazyViewModel(Model.self)
+      struct Editor: View {
+        var body: some View { Text(state.title) }
+      }
+      private extension Editor {
+        func toolbar(_ status: \(status)) -> some ToolbarContent {
+          ToolbarItem { Text(status.state?.title ?? "Preparing") }
+        }
+      }
+      """
+    for idioms in [false, true] {
+      let findings = lint(source, includeIdioms: idioms)
+      #expect(findings.map(\.rule) == ["misplaced-lazy-presentation"])
+      #expect(findings.first?.severity == .warning)
+      #expect(findings.first?.line == 7)
+      #expect(findings.first?.message.contains("private func toolbar(_ status: Status)") == true)
+    }
+  }
+
+  @Test
+  func `Unrelated extension members and shadowed toolbar types remain available`() {
+    let source = """
+      import VISOR
+      struct LazyViewModelStatus<Model> {}
+      @LazyViewModel(Model.self)
+      struct Editor: View {
+        var body: some View { Text(state.title) }
+      }
+      private extension Editor {
+        static let pendingContentLabel = Text("Preparing")
+        var failureContentTitle: String { "Unavailable" }
+        func toolbar(_ status: LazyViewModelStatus<Model>) {}
+        func toolbar(_ status: Other.LazyViewModelStatus<Model>) {}
+        func toolbar(_ status: VISOR.LazyViewModelStatus<Model>?) {}
+        func toolbar(_ status: VISOR.LazyViewModelStatus<Model>, label: String) {}
+        func controls(_ status: VISOR.LazyViewModelStatus<Model>) {}
+      }
+      extension Article {
+        static let failureContent = Text("Unavailable")
+        func toolbar(_ status: VISOR.LazyViewModelStatus<Model>) {}
+      }
+      """
+    for idioms in [false, true] {
+      #expect(lint(source, includeIdioms: idioms).isEmpty)
     }
   }
 
