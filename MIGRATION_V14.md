@@ -104,10 +104,18 @@ Use a shorthand getter without an explicit `get` block. Remove any custom
 | Parent or router | Navigation, presentations and work that must outlive prepared UI |
 
 Declare the optional toolbar and placeholders in the component declaration.
-A stored static placeholder suits fixed content. A computed property can use
-component inputs. The defaults are a transparent pending view and an unavailable
-message on failure. An empty pending branch can leave SwiftUI without a child
-to start preparation. Remove the override or return a real view in each branch.
+A stored static placeholder suits fixed content. When a modifier returns
+`some View`, give the stored property an explicit opaque type so Swift can
+accept the initialiser.
+
+```swift
+private static let pendingContent: some View = ProgressView().padding()
+```
+
+A computed property can use component inputs. The defaults are a transparent
+pending view and an unavailable message on failure. An empty pending branch
+can leave SwiftUI without a child to start preparation. Remove the override
+or return a real view in each branch.
 Check `ViewThatFits` and sibling spacing in layouts with custom placeholders.
 
 The toolbar stays mounted during preparation. Its state can also be absent
