@@ -60,23 +60,22 @@ extension UsageVisitor {
       let last = body.statements.last?.item.words,
       last == ["self", ".", "state", "=", "State", "(", ")"] || last == ["state", "=", "State", "(", ")"]
     else { return }
-    warn(
+    emit(
       Syntax(initialiser.initKeyword),
-      "prefer-synthesised-initialisation",
+      .preferSynthesisedInitialisation,
       "@ViewModel can synthesise this initialiser from the stored dependencies and default State.",
     )
   }
 
   func checkSourceIteration(_ loop: ForStmtSyntax) {
     guard
-      loop.awaitKeyword != nil, let model = loop.nearest(ClassDeclSyntax.self), isModel(model),
-      let field = binding(of: loop.sequence), let type = field.typeAnnotation?.type,
-      field.nearest(VariableDeclSyntax.self)?.parent?.is(MemberBlockItemSyntax.self) == true,
-      types.matches(Array(type.words.prefix { $0 != "<" }), module: "VISORObservation", name: "ObservationSource")
+      loop.awaitKeyword != nil,
+      enclosingModelName(of: loop, in: types) != nil,
+      isObservationSourceExpression(loop.sequence, types: types, requireModelMember: true)
     else { return }
-    warn(
+    emit(
       Syntax(loop.forKeyword),
-      "prefer-declarative-observation",
+      .preferDeclarativeObservation,
       "Consider @Bound or @Reaction for model state that follows this observation source.",
     )
   }
@@ -85,19 +84,19 @@ extension UsageVisitor {
     guard
       assignment.elements.count == 3, assignment.elements.dropFirst().first?.is(AssignmentExprSyntax.self) == true,
       let task = assignment.elements.last?.as(FunctionCallExprSyntax.self),
-      task.calledExpression.words == ["Task"], !types.declaredTypes.contains("Task"),
+      task.calledExpression.words == ["Task"], !types.isUnqualifiedSymbolShadowed("Task", at: task),
       let lhs = assignment.elements.first, let field = binding(of: lhs),
       field.typeAnnotation?.type.words == ["Task", "<", "Void", ",", "Never", ">", "?"],
       field.nearest(VariableDeclSyntax.self)?.parent?.is(MemberBlockItemSyntax.self) == true,
-      let model = assignment.nearest(ClassDeclSyntax.self), isModel(model),
+      enclosingModelName(of: assignment, in: types) != nil,
       let function = assignment.nearest(FunctionDeclSyntax.self), function.name.text != "handle",
       let item = assignment.parent?.as(CodeBlockItemSyntax.self), let list = item.parent?.as(CodeBlockItemListSyntax.self),
       let previous = list.prefix(while: { $0.id != item.id }).last,
       previous.item.words == lhs.words + ["?", ".", "cancel", "(", ")"]
     else { return }
-    warn(
+    emit(
       Syntax(task.calledExpression),
-      "prefer-effect-owner",
+      .preferEffectOwner,
       "Consider a retained LatestEffect if each submission is meant to replace the previous task.",
     )
   }
@@ -105,7 +104,7 @@ extension UsageVisitor {
   func isModel(_ model: ClassDeclSyntax) -> Bool {
     model.attributes.contains { element in
       guard let attribute = element.as(AttributeSyntax.self) else { return false }
-      return types.matches(attribute.attributeName.words, module: "VISOR", name: "ViewModel")
+      return types.matches(attribute.attributeName.words, at: attribute, module: "VISOR", name: "ViewModel")
     }
   }
 

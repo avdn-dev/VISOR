@@ -56,16 +56,27 @@ struct ObservationTestChecksTests {
   func `Only a repeated immutable model opens a nested observation of the same model`() {
     let findings = lint("""
       import VISORTesting
-      func exercise() async throws {
+      func exercise(_ param: Model) async throws {
         let sut = Model()
+        let context = Context()
         try await observe(sut) { test in
           try await VISORTesting.observe(sut) { _ in }
           try await observe(other) { _ in }
           try await Other.observe(sut) { _ in }
         }
+        try await observe(context.sut) { _ in
+          try await observe(context.sut) { _ in }
+        }
+        try await observe(param) { _ in
+          try await observe(param) { _ in }
+        }
         try await observe(sut) { test in
           let sut = Model()
           try await observe(sut) { _ in }
+        }
+        try await observe(context.sut) { test in
+          context.sut = Model()
+          try await observe(context.sut) { _ in }
         }
         var moving = Model()
         try await observe(moving) { test in
@@ -74,8 +85,9 @@ struct ObservationTestChecksTests {
         }
       }
       """)
-    #expect(findings.map(\.rule) == ["nested-observation-of-same-model"])
-    #expect(findings.first?.line == 5)
+    #expect(findings.map(\.rule) == Array(repeating: "nested-observation-of-same-model", count: 3))
+    #expect(findings.allSatisfy { $0.severity == .error })
+    #expect(findings.map(\.line) == [6, 11, 14])
   }
 
   @Test
@@ -89,6 +101,7 @@ struct ObservationTestChecksTests {
       try await Other.observe(sut, maximumCommitCountPerAction: 0) { _ in }
       """)
     #expect(findings.map(\.rule) == ["invalid-history-capacity", "invalid-history-capacity"])
+    #expect(findings.allSatisfy { $0.severity == .error })
   }
 
   @Test
@@ -101,14 +114,38 @@ struct ObservationTestChecksTests {
       test.expect(\.title, hasExactChanges: ["A", "A"])
       test.expect(\.flag, hasExactChanges: [true, true])
       test.expect(\.id, hasExactChanges: [nil, nil])
+      test.expect(\.delta, hasExactChanges: [-1, -1])
+      test.expect(\.ratio, hasExactChanges: [1.5, 1.5])
+      if shouldCheck {
+        test.expect(\.count, hasExactChanges: [3, 3])
+      }
       test.expect(\.count, hasExactChanges: [1, 2, 1])
       test.expect(\.count, hasExactChanges: [1, next(), 1])
       test.expect(\.title, hasExactChanges: ["\(next())", "\(next())"])
       test.expect(\.id, hasExactChanges: [.next, .next])
     }
     """#)
-    #expect(findings.map(\.rule) == Array(repeating: "duplicate-exact-change", count: 4))
-    #expect(findings.map(\.line) == [4, 5, 6, 7])
+    #expect(findings.map(\.rule) == Array(repeating: "duplicate-exact-change", count: 7))
+    #expect(findings.allSatisfy { $0.severity == .error })
+    #expect(findings.map(\.line) == [4, 5, 6, 7, 8, 9, 11])
+  }
+
+  @Test
+  func `Inner perform shadowing does not suppress checks in the enclosing observe scope`() {
+    let findings = lint(#"""
+    import VISORTesting
+    try await observe(sut) { test in
+      await test.perform {
+        test.expect(\.flag, hasExactChanges: [])
+        let test = Other()
+        await test.perform(.retry)
+      }
+      test.expect(\.flag, hasExactChanges: [true, true])
+    }
+    """#)
+    #expect(findings.map(\.rule) == ["expect-before-perform-completes", "duplicate-exact-change"])
+    #expect(findings.allSatisfy { $0.severity == .error })
+    #expect(findings.map(\.line) == [4, 8])
   }
 
   @Test
@@ -122,11 +159,14 @@ struct ObservationTestChecksTests {
         await test.perform { await sut.handle(.refresh).wait(); record() }
         await test.perform(.refresh)
       }
+      try await observe(context.sut) { test in
+        await test.perform { await context.sut.handle(.refresh).wait() }
+      }
       """
     #expect(lint(source).isEmpty)
     let findings = lint(source, includeIdioms: true)
-    #expect(findings.map(\.rule) == ["prefer-direct-perform"])
-    #expect(findings.first?.severity == .warning)
+    #expect(findings.map(\.rule) == ["prefer-direct-perform", "prefer-direct-perform"])
+    #expect(findings.allSatisfy { $0.severity == .warning })
   }
 
   @Test
@@ -152,14 +192,21 @@ struct ObservationTestChecksTests {
       import Testing
       import VISORTesting
       import VISORObservation
+      final class Service {
+        @ObservationState var status = false
+      }
       struct Tests {
         let snapshots: ObservationSource<Bool> = .constant(false)
+        let channel = ObservationChannel(false)
         @Test func unbounded() async throws {
           try await snapshots.waitUntil { $0 }
+          try await channel.source.waitUntil { $0 }
+          try await service.statusSnapshots.waitUntil { $0 }
           try await other.waitUntil { $0 }
         }
         @Test(.timeLimit(.minutes(1))) func bounded() async throws {
           try await snapshots.waitUntil { $0 }
+          try await channel.source.waitUntil { $0 }
         }
       }
       @Suite(.timeLimit(.minutes(1))) struct BoundedTests {
@@ -169,8 +216,8 @@ struct ObservationTestChecksTests {
         }
       }
       """)
-    #expect(findings.map(\.rule) == ["unbounded-snapshot-wait"])
-    #expect(findings.first?.severity == .warning)
+    #expect(findings.map(\.rule) == Array(repeating: "unbounded-snapshot-wait", count: 3))
+    #expect(findings.allSatisfy { $0.severity == .warning })
   }
 
   @Test
@@ -187,5 +234,25 @@ struct ObservationTestChecksTests {
     """#
     #expect(lint(source).isEmpty)
     #expect(lint(source.replacingOccurrences(of: "import VISORTesting", with: "import VISOR")).isEmpty)
+  }
+
+  @Test
+  func `Local shadowing in one helper does not silence observation checks in sibling tests`() {
+    let source = #"""
+    import VISORTesting
+    func helper() {
+      let observe = Factory.observe
+      observe(sut) { test in test.expect(\.flag, hasExactChanges: [true, true]) }
+    }
+    func realTest() async throws {
+      try await observe(sut) { test in
+        await test.perform(.save)
+        test.expect(\.flag, hasExactChanges: [true, true])
+      }
+    }
+    """#
+    let findings = lint(source)
+    #expect(findings.map(\.rule) == ["duplicate-exact-change"])
+    #expect(findings.first?.line == 9)
   }
 }

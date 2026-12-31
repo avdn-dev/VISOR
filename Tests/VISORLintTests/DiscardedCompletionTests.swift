@@ -11,18 +11,29 @@ struct DiscardedCompletionTests {
       func exercise(_ player: Player) async throws {
         try await observe(player) { test in
           await test.perform { _ = player.handle(.save) }
+          await test.perform { player.handle(.save) }
+          let completion = try await test.perform { player.handle(.save) }
           await test.perform(.save)
           await test.perform { await player.handle(.save).wait() }
           await test.perform { _ = other.handle(.save) }
           await test.perform { _ = player.handle(.done) }
         }
+        try await observe(context.sut) { test in
+          await test.perform { context.sut.handle(.save) }
+        }
       }
       """
     #expect(lint(source).isEmpty)
     let findings = lint(source, includeIdioms: true)
-    #expect(findings.map(\.rule) == ["discarded-action-completion", "prefer-direct-perform", "discarded-action-completion"])
+    #expect(findings.map(\.rule) == [
+      "discarded-action-completion",
+      "discarded-action-completion",
+      "prefer-direct-perform",
+      "discarded-action-completion",
+      "discarded-action-completion",
+    ])
     #expect(findings.allSatisfy { $0.severity == .warning })
-    #expect(findings.map(\.line) == [4, 6, 8])
+    #expect(findings.map(\.line) == [4, 5, 8, 10, 13])
   }
 
   @Test

@@ -57,6 +57,9 @@ struct PendingContentTests {
     "var pendingContent: some View { SwiftUI.AnyView(EmptyView()) }",
     "var pendingContent: some View { EmptyView().frame(height: 0) }",
     "var pendingContent: some View { EmptyView().background(Color.blue) }",
+    "var pendingContent: some View { EmptyView().ignoresSafeArea() }",
+    "var pendingContent: some View { EmptyView().accessibilityHidden(true) }",
+    "var pendingContent: some View { EmptyView().id(\"empty\") }",
     "var pendingContent: some View { ForEach(0..<0) { _ in ProgressView() } }",
     "var pendingContent: some View { ForEach(3..<3, id: \\.self) { _ in ProgressView() } }",
     "@ViewBuilder var pendingContent: some View { if loading { ProgressView() } }",
@@ -164,5 +167,20 @@ struct PendingContentTests {
       @LazyViewModel(Model.self) struct Explicit { let pendingContent = SwiftUI.EmptyView() }
       """
     #expect(lint(source).map(\.line) == [5])
+  }
+
+  @Test
+  func `Kind-imported SwiftUI.EmptyView still triggers empty pending content`() {
+    let source = """
+      import struct SwiftUI.EmptyView
+      import VISOR
+      @LazyViewModel(Model.self) struct Screen: View {
+        var pendingContent: some View { EmptyView() }
+        var body: some View { Text(state.title) }
+      }
+      """
+    let findings = lint(source)
+    #expect(findings.map(\.rule) == ["empty-pending-content"])
+    #expect(findings.first?.severity == .error)
   }
 }

@@ -10,7 +10,7 @@ extension UsageVisitor {
     guard
       view.attributes.contains(where: { element in
         guard let attribute = element.as(AttributeSyntax.self) else { return false }
-        return types.matches(attribute.attributeName.words, module: "VISOR", name: "LazyViewModel")
+        return types.matches(attribute.attributeName.words, at: attribute, module: "VISOR", name: "LazyViewModel")
       })
     else { return }
 
@@ -22,9 +22,9 @@ extension UsageVisitor {
     for member in block.members {
       if let method = member.decl.as(FunctionDeclSyntax.self) {
         if method.name.text == "readyContent" {
-          report(
+          emit(
             Syntax(method.name),
-            "removed-ready-content",
+            .removedReadyContent,
             "Move readyContent into body. Use state, bindings, send and viewModel directly.",
           )
         } else if let body = method.body {
@@ -51,22 +51,21 @@ extension UsageVisitor {
     checkHostedBindings(usage)
     for call in usage.bindings {
       guard
-        types.matches(call.calledExpression.words, module: "SwiftUI", name: "Binding"),
-        let get = call.arguments.first(where: { $0.label?.text == "get" })?.expression.as(ClosureExprSyntax.self),
+        types.matches(constructorTypeWords(call), at: call, module: "SwiftUI", name: "Binding"),
+        let (get, setter) = bindingAccessors(for: call),
         let read = singleExpression(get.statements)?.as(MemberAccessExprSyntax.self),
         isPreparedInput(read.base, named: "state") ||
         (read.base?.as(MemberAccessExprSyntax.self).map {
           $0.declName.baseName.text == "state" && isPreparedInput($0.base, named: "viewModel")
         } == true),
-        let setter = call.arguments.first(where: { $0.label?.text == "set" })?.expression.as(ClosureExprSyntax.self),
         let input = forwardedInput(setter),
         let action = dispatchArgument(setter)?.as(FunctionCallExprSyntax.self),
         let member = action.calledExpression.as(MemberAccessExprSyntax.self), member.base == nil,
         action.arguments.count == 1, action.arguments.first?.expression.words == [input]
       else { continue }
-      warn(
+      emit(
         Syntax(call.calledExpression),
-        "prefer-state-binding",
+        .preferStateBinding,
         "Consider @StateBinding for this action and use the generated bindings property.",
       )
     }
@@ -78,12 +77,31 @@ extension UsageVisitor {
         let input = forwardedInput(closure),
         dispatchArgument(closure)?.words == [input]
       else { continue }
-      warn(
+      emit(
         Syntax(closure),
-        "prefer-action-sender",
+        .preferActionSender,
         "Consider accepting the generated action sender in the child view when actions should follow presentation readiness.",
       )
     }
+  }
+
+  private func bindingAccessors(for call: FunctionCallExprSyntax) -> (get: ClosureExprSyntax, set: ClosureExprSyntax)? {
+    let labelledGet = call.arguments.first(where: { $0.label?.text == "get" })?.expression.as(ClosureExprSyntax.self)
+    let labelledSet = call.arguments.first(where: { $0.label?.text == "set" })?.expression.as(ClosureExprSyntax.self)
+    if let labelledGet, let labelledSet {
+      return (labelledGet, labelledSet)
+    }
+    if let labelledGet, labelledSet == nil, let trailingSet = call.trailingClosure, call.additionalTrailingClosures.isEmpty {
+      return (labelledGet, trailingSet)
+    }
+    if
+      labelledGet == nil, labelledSet == nil, call.arguments.isEmpty,
+      let trailingGet = call.trailingClosure,
+      let trailingSet = call.additionalTrailingClosures.first(where: { $0.label.text == "set" })?.closure
+    {
+      return (trailingGet, trailingSet)
+    }
+    return nil
   }
 
   /// A second model of the same type can have its own observation lifetime.
@@ -93,26 +111,18 @@ extension UsageVisitor {
     }
 
     for access in usage.bindingAccesses where isHosted(access.base) {
-      report(
+      emit(
         Syntax(access.declName),
-        "unguarded-lazy-bindings",
+        .unguardedLazyBindings,
         "Use the generated bindings property to reject writes after this observation session ends.",
       )
     }
     for call in usage.constructions {
       guard isHosted(call.arguments.first?.expression) else { continue }
-      var constructor = call.calledExpression
-      if
-        let member = constructor.as(MemberAccessExprSyntax.self), member.declName.baseName.text == "init",
-        let base = member.base
-      {
-        constructor = base
-      }
-      if let generic = constructor.as(GenericSpecializationExprSyntax.self) { constructor = generic.expression }
-      guard types.matches(constructor.words, module: "VISOR", name: "ViewModelBindings") else { continue }
-      report(
+      guard types.matches(constructorTypeWords(call), at: call, module: "VISOR", name: "ViewModelBindings") else { continue }
+      emit(
         Syntax(call.calledExpression),
-        "unguarded-lazy-bindings",
+        .unguardedLazyBindings,
         "Use the generated bindings property instead of constructing bindings for the hosted model.",
       )
     }
@@ -134,7 +144,13 @@ private final class ReadyInputUsage: SyntaxVisitor {
   }
 
   override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
-    if node.arguments.first?.label?.text == "get" { bindings.append(node) }
+    if
+      node.arguments.first?.label?.text == "get" ||
+      (node.arguments.isEmpty && node.trailingClosure != nil &&
+        node.additionalTrailingClosures.contains { $0.label.text == "set" })
+    {
+      bindings.append(node)
+    }
     if node.arguments.count == 1, node.arguments.first?.label == nil { constructions.append(node) }
     guard includeIdioms else { return .visitChildren }
     for argument in node.arguments where ["onAction", "send", "dispatch"].contains(argument.label?.text) {
@@ -151,16 +167,41 @@ private final class ReadyInputUsage: SyntaxVisitor {
 
 private func forwardedInput(_ closure: ClosureExprSyntax) -> String? {
   guard let signature = closure.signature else { return "$0" }
-  guard
-    signature.capture == nil, case .simpleInput(let parameters) = signature.parameterClause,
-    parameters.count == 1, let name = parameters.first?.name.text, name != "_"
-  else { return nil }
-  return name
+  guard signature.capture == nil, let clause = signature.parameterClause else { return nil }
+  switch clause {
+  case .simpleInput(let parameters):
+    guard parameters.count == 1, let name = parameters.first?.name.text, name != "_" else { return nil }
+    return name
+
+  case .parameterClause(let parameters):
+    guard
+      parameters.parameters.count == 1,
+      let parameter = parameters.parameters.first
+    else { return nil }
+    let name = (parameter.secondName ?? parameter.firstName).text
+    return name == "_" ? nil : name
+
+  @unknown default:
+    return nil
+  }
 }
 
 private func dispatchArgument(_ closure: ClosureExprSyntax) -> ExprSyntax? {
+  guard let expression = singleExpression(closure.statements) else { return nil }
+  let candidate: ExprSyntax =
+    if
+      let assignment = expression.as(SequenceExprSyntax.self),
+      assignment.elements.count == 3,
+      assignment.elements.first?.is(DiscardAssignmentExprSyntax.self) == true,
+      assignment.elements.dropFirst().first?.is(AssignmentExprSyntax.self) == true,
+      let rhs = assignment.elements.last
+    {
+      rhs
+    } else {
+      expression
+    }
   guard
-    let call = singleExpression(closure.statements)?.as(FunctionCallExprSyntax.self),
+    let call = candidate.as(FunctionCallExprSyntax.self),
     call.arguments.count == 1, let argument = call.arguments.first, argument.label == nil
   else { return nil }
   if isPreparedInput(call.calledExpression, named: "send") { return argument.expression }

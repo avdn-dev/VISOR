@@ -6,14 +6,12 @@ func checkObservationTests(
   in tree: SourceFileSyntax,
   types: ImportedTypes,
   includeIdioms: Bool,
-  report: @escaping (Syntax, String, String) -> Void,
-  warn: @escaping (Syntax, String, String) -> Void,
+  emit: @escaping (Syntax, LintRule, String) -> Void,
 ) {
   ObservationTestVisitor(
     types: types,
     includeIdioms: includeIdioms,
-    report: report,
-    warn: warn,
+    emit: emit,
   ).walk(tree)
 }
 
@@ -26,13 +24,11 @@ private final class ObservationTestVisitor: SyntaxVisitor {
   init(
     types: ImportedTypes,
     includeIdioms: Bool,
-    report: @escaping (Syntax, String, String) -> Void,
-    warn: @escaping (Syntax, String, String) -> Void,
+    emit: @escaping (Syntax, LintRule, String) -> Void,
   ) {
     self.types = types
     self.includeIdioms = includeIdioms
-    self.report = report
-    self.warn = warn
+    self.emit = emit
     super.init(viewMode: .sourceAccurate)
   }
 
@@ -47,15 +43,19 @@ private final class ObservationTestVisitor: SyntaxVisitor {
       let value = call.arguments.first(where: { $0.label?.text == "maximumCommitCountPerAction" })?.expression,
       isNonpositiveIntegerLiteral(value)
     {
-      report(Syntax(value), "invalid-history-capacity", "Supply a positive maximumCommitCountPerAction.")
+      emit(Syntax(value), .invalidHistoryCapacity, "Supply a positive maximumCommitCountPerAction.")
     }
     guard
       let scope = call.trailingClosure, scope.signature?.capture == nil,
-      case .simpleInput(let parameters) = scope.signature?.parameterClause, parameters.count == 1,
-      let handle = parameters.first?.name.text, handle != "_"
+      let rawHandle = singleParameterName(in: scope.signature?.parameterClause)
     else { return .visitChildren }
-    let model = argument.as(DeclReferenceExprSyntax.self)?.baseName.text
-    checkStatements(scope, handle: handle, model: model == handle ? nil : model, insidePerform: false)
+    let handle = rawHandle == "_" ? nil : rawHandle
+    let model = memberPath(argument)
+    let effectiveModel = handle.map { model == [$0] ? nil : model } ?? model
+    if let handle {
+      ExactChangeVisitor(handle: handle, scope: scope, emit: emit).walk(scope.statements)
+    }
+    checkStatements(scope, handle: handle, model: effectiveModel, insidePerform: false)
     return .visitChildren
   }
 
@@ -63,12 +63,27 @@ private final class ObservationTestVisitor: SyntaxVisitor {
 
   private let types: ImportedTypes
   private let includeIdioms: Bool
-  private let report: (Syntax, String, String) -> Void
-  private let warn: (Syntax, String, String) -> Void
+  private let emit: (Syntax, LintRule, String) -> Void
+
+  private func singleParameterName(in clause: ClosureSignatureSyntax.ParameterClause?) -> String? {
+    guard let clause else { return nil }
+    switch clause {
+    case .simpleInput(let parameters):
+      guard parameters.count == 1 else { return nil }
+      return parameters.first?.name.text
+
+    case .parameterClause(let parameters):
+      guard parameters.parameters.count == 1, let parameter = parameters.parameters.first else { return nil }
+      return (parameter.secondName ?? parameter.firstName).text
+
+    @unknown default:
+      return nil
+    }
+  }
 
   private func observedArgument(_ call: FunctionCallExprSyntax) -> ExprSyntax? {
     guard
-      types.matches(call.calledExpression.words, module: "VISORTesting", name: "observe"),
+      types.matches(call.calledExpression.words, at: call, module: "VISORTesting", name: "observe"),
       let first = call.arguments.first, first.label == nil,
       call.arguments.dropFirst().allSatisfy({ ["maximumCommitCountPerAction", "sourceLocation"].contains($0.label?.text) })
     else { return nil }
@@ -77,53 +92,52 @@ private final class ObservationTestVisitor: SyntaxVisitor {
 
   /// Inspect direct statements only. A helper or a conditional can perform
   /// through the handle, so any unrecognised use ends the ordering proof.
-  private func checkStatements(_ scope: ClosureExprSyntax, handle: String, model: String?, insidePerform: Bool) {
+  private func checkStatements(_ scope: ClosureExprSyntax, handle: String?, model: [String]?, insidePerform: Bool) {
     var beforeFirstPerform = true
     for statement in scope.statements {
       if let loop = statement.item.as(ForStmtSyntax.self) { checkPolling(loop) }
-      let mutation = TestScopeMutation(model: model ?? handle, handle: handle)
+      let mutation = TestScopeMutation(model: model, handle: handle)
       mutation.walk(statement.item)
       if mutation.found { break }
 
       guard let call = directCall(statement) else {
-        if statement.item.words.contains(handle) { beforeFirstPerform = false }
+        if let handle, statement.item.words.contains(handle) { beforeFirstPerform = false }
         continue
       }
       let path = memberPath(call.calledExpression)
-      if path == [handle, "expect"] {
+      if let handle, path == [handle, "expect"] {
         if insidePerform || beforeFirstPerform {
-          report(
+          emit(
             Syntax(call),
-            "expect-before-perform-completes",
+            .expectBeforePerformCompletes,
             insidePerform
               ? "Move this history check outside the active perform closure."
               : "Complete a perform call before checking the recorded history.",
           )
         }
-        checkExactChanges(call)
-      } else if path == [handle, "perform"] {
+      } else if let handle, path == [handle, "perform"] {
         beforeFirstPerform = false
         if insidePerform {
-          report(Syntax(call), "nested-perform", "Finish the current perform before opening another on this test handle.")
+          emit(Syntax(call), .nestedPerform, "Finish the current perform before opening another on this test handle.")
         } else if
           let operation = call.trailingClosure ?? call.arguments.first?.expression.as(ClosureExprSyntax.self),
           operation.signature == nil
         {
           checkStatements(operation, handle: handle, model: model, insidePerform: true)
           if includeIdioms, let model {
-            checkActionCompletion(in: operation, model: model, warn: warn)
+            let capturesResult = statement.item.is(VariableDeclSyntax.self)
+            checkActionCompletion(in: operation, model: model, capturesResult: capturesResult, emit: emit)
           }
         }
       } else {
-        if statement.item.words.contains(handle) { beforeFirstPerform = false }
+        if let handle, statement.item.words.contains(handle) { beforeFirstPerform = false }
         if
-          let model, let nested = observedArgument(call), memberPath(nested) == [model],
-          let definition = binding(of: nested), definition.accessorBlock == nil,
-          definition.nearest(VariableDeclSyntax.self)?.bindingSpecifier.text == "let"
+          let model, let nested = observedArgument(call), memberPath(nested) == model,
+          isImmutableBinding(nested)
         {
-          report(
+          emit(
             Syntax(call),
-            "nested-observation-of-same-model",
+            .nestedObservationOfSameModel,
             "End the existing observation before observing this model again.",
           )
         }
@@ -141,35 +155,9 @@ private final class ObservationTestVisitor: SyntaxVisitor {
     return value?.as(FunctionCallExprSyntax.self)
   }
 
-  private func checkExactChanges(_ call: FunctionCallExprSyntax) {
-    guard
-      let argument = call.arguments.first(where: { $0.label?.text == "hasExactChanges" }),
-      let array = argument.expression.as(ArrayExprSyntax.self)
-    else { return }
-    var previous: String?
-    for element in array.elements {
-      let value = element.expression
-      // A member reference can be a computed property. Interpolations can also
-      // produce a different value on each evaluation.
-      guard
-        value.is(BooleanLiteralExprSyntax.self) || value.is(IntegerLiteralExprSyntax.self) ||
-        value.is(NilLiteralExprSyntax.self) ||
-        value.as(StringLiteralExprSyntax.self)?.segments.allSatisfy({ $0.is(StringSegmentSyntax.self) }) == true
-      else {
-        previous = nil
-        continue
-      }
-      let literal = value.trimmedDescription
-      if literal == previous {
-        report(Syntax(value), "duplicate-exact-change", "Adjacent equal values collapse into one recorded change.")
-      }
-      previous = literal
-    }
-  }
-
   private func checkPolling(_ loop: ForStmtSyntax) {
     guard
-      !types.declaredTypes.contains("Task"),
+      !types.isUnqualifiedSymbolShadowed("Task", at: loop),
       loop.pattern.is(WildcardPatternSyntax.self), loop.whereClause == nil,
       let range = loop.sequence.as(SequenceExprSyntax.self),
       range.elements.count == 3, range.elements.first?.is(IntegerLiteralExprSyntax.self) == true,
@@ -178,18 +166,17 @@ private final class ObservationTestVisitor: SyntaxVisitor {
       loop.body.statements.count == 1,
       loop.body.statements.first?.item.words == ["await", "Task", ".", "yield", "(", ")"]
     else { return }
-    warn(Syntax(loop), "polling-in-observation-test", "Wait for an event or action completion instead of counting yields.")
+    emit(Syntax(loop), .pollingInObservationTest, "Wait for an event or action completion instead of counting yields.")
   }
 
   private func checkSnapshotWait(_ call: FunctionCallExprSyntax, member: MemberAccessExprSyntax) {
     guard
       let base = member.base,
-      let type = binding(of: base)?.typeAnnotation?.type,
-      types.matches(Array(type.words.prefix { $0 != "<" }), module: "VISORObservation", name: "ObservationSource"),
+      isObservationSourceExpression(base, types: types),
       let test = call.nearest(FunctionDeclSyntax.self),
       test.attributes.contains(where: { element in
         guard let attribute = element.as(AttributeSyntax.self) else { return false }
-        return types.matches(attribute.attributeName.words, module: "Testing", name: "Test")
+        return types.matches(attribute.attributeName.words, at: attribute, module: "Testing", name: "Test")
       })
     else { return }
     var owner: Syntax? = Syntax(test)
@@ -200,10 +187,108 @@ private final class ObservationTestVisitor: SyntaxVisitor {
       }
       owner = node.parent
     }
-    warn(
+    emit(
       Syntax(member.declName),
-      "unbounded-snapshot-wait",
+      .unboundedSnapshotWait,
       "Consider a timeLimit on this test or suite. ObservationSource.waitUntil has no deadline.",
     )
+  }
+}
+
+// MARK: - ExactChangeVisitor
+
+private final class ExactChangeVisitor: SyntaxVisitor {
+
+  // MARK: Lifecycle
+
+  init(handle: String, scope: ClosureExprSyntax, emit: @escaping (Syntax, LintRule, String) -> Void) {
+    self.handle = handle
+    scopeID = scope.id
+    self.emit = emit
+    super.init(viewMode: .sourceAccurate)
+  }
+
+  // MARK: Internal
+
+  override func visit(_ call: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+    guard
+      memberPath(call.calledExpression) == [handle, "expect"],
+      !isHandleShadowed(at: call),
+      let argument = call.arguments.first(where: { $0.label?.text == "hasExactChanges" }),
+      let array = argument.expression.as(ArrayExprSyntax.self)
+    else { return .visitChildren }
+    var previous: String?
+    for element in array.elements {
+      let value = element.expression
+      guard let literal = comparableLiteral(value) else {
+        previous = nil
+        continue
+      }
+      if literal == previous {
+        emit(Syntax(value), .duplicateExactChange, "Adjacent equal values collapse into one recorded change.")
+      }
+      previous = literal
+    }
+    return .visitChildren
+  }
+
+  // MARK: Private
+
+  private let handle: String
+  private let scopeID: SyntaxIdentifier
+  private let emit: (Syntax, LintRule, String) -> Void
+
+  private func comparableLiteral(_ expression: ExprSyntax) -> String? {
+    let value = unwrapParentheses(expression)
+    if
+      value.is(BooleanLiteralExprSyntax.self) ||
+      value.is(IntegerLiteralExprSyntax.self) ||
+      value.is(FloatLiteralExprSyntax.self) ||
+      value.is(NilLiteralExprSyntax.self)
+    {
+      return value.trimmedDescription
+    }
+    if
+      let string = value.as(StringLiteralExprSyntax.self),
+      string.segments.allSatisfy({ $0.is(StringSegmentSyntax.self) })
+    {
+      return value.trimmedDescription
+    }
+    if
+      let prefix = value.as(PrefixOperatorExprSyntax.self),
+      prefix.operator.text == "-",
+      let operand = unwrapParentheses(prefix.expression) as ExprSyntax?,
+      operand.is(IntegerLiteralExprSyntax.self) || operand.is(FloatLiteralExprSyntax.self)
+    {
+      return "-\(operand.trimmedDescription)"
+    }
+    return nil
+  }
+
+  private func isHandleShadowed(at node: some SyntaxProtocol) -> Bool {
+    let position = node.positionAfterSkippingLeadingTrivia
+    var current = node.parent
+    while let ancestor = current {
+      if ancestor.id == scopeID { return false }
+      if let items = ancestor.as(CodeBlockItemListSyntax.self) {
+        for item in items.reversed() where item.endPosition <= position {
+          if
+            let variable = item.item.as(VariableDeclSyntax.self),
+            variable.bindings.contains(where: { $0.pattern.words.contains(handle) })
+          {
+            return true
+          }
+        }
+      }
+      if
+        let closure = ancestor.as(ClosureExprSyntax.self),
+        let parameterClause = closure.signature?.parameterClause,
+        parameterClause.words.contains(handle)
+      {
+        return true
+      }
+      current = ancestor.parent
+    }
+    return false
   }
 }

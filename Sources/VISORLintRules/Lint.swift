@@ -5,14 +5,14 @@ import SwiftSyntax
 
 // MARK: - LintSeverity
 
-public enum LintSeverity: String {
+public enum LintSeverity: String, Sendable {
   case warning
   case error
 }
 
 // MARK: - LintFinding
 
-public struct LintFinding {
+public struct LintFinding: Sendable {
   public let severity: LintSeverity
   public let path: String
   public let line: Int
@@ -28,28 +28,26 @@ public func lint(_ source: String, path: String = "input.swift", includeIdioms: 
   guard !types.modules.isDisjoint(with: ["VISOR", "VISORObservation", "VISORTesting"]) else { return [] }
   let converter = SourceLocationConverter(fileName: path, tree: tree)
   var findings = [LintFinding]()
-  func record(_ node: Syntax, _ rule: String, _ message: String, _ severity: LintSeverity) {
+  func emit(_ node: Syntax, _ rule: LintRule, _ message: String) {
+    if rule.requiresIdioms, !includeIdioms { return }
     let location = converter.location(for: node.positionAfterSkippingLeadingTrivia)
     findings.append(LintFinding(
-      severity: severity,
+      severity: rule.defaultSeverity,
       path: path,
       line: location.line,
       column: location.column,
-      rule: rule,
+      rule: rule.id,
       message: message,
     ))
   }
-  let report: (Syntax, String, String) -> Void = { record($0, $1, $2, .error) }
-  let warn: (Syntax, String, String) -> Void = { record($0, $1, $2, .warning) }
-  let visitor = UsageVisitor(types: types, includeIdioms: includeIdioms, report: report, warn: warn)
+  let visitor = UsageVisitor(types: types, includeIdioms: includeIdioms, emit: emit)
   visitor.walk(tree)
   if types.modules.contains("VISORTesting") {
     checkObservationTests(
       in: tree,
       types: types,
       includeIdioms: includeIdioms,
-      report: report,
-      warn: warn,
+      emit: emit,
     )
   }
   return findings.sorted { ($0.line, $0.column, $0.rule) < ($1.line, $1.column, $1.rule) }
@@ -64,13 +62,11 @@ final class UsageVisitor: SyntaxVisitor {
   init(
     types: ImportedTypes,
     includeIdioms: Bool,
-    report: @escaping (Syntax, String, String) -> Void,
-    warn: @escaping (Syntax, String, String) -> Void,
+    emit: @escaping (Syntax, LintRule, String) -> Void,
   ) {
     self.types = types
     self.includeIdioms = includeIdioms
-    self.report = report
-    self.warn = warn
+    self.emit = emit
     super.init(viewMode: .sourceAccurate)
   }
 
@@ -78,8 +74,7 @@ final class UsageVisitor: SyntaxVisitor {
 
   let types: ImportedTypes
   let includeIdioms: Bool
-  let report: (Syntax, String, String) -> Void
-  let warn: (Syntax, String, String) -> Void
+  let emit: (Syntax, LintRule, String) -> Void
 
   override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind {
     checkLazyView(node)
@@ -88,8 +83,19 @@ final class UsageVisitor: SyntaxVisitor {
 
   override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind {
     if isModel(node) {
-      checkModelGuidance(node)
+      checkModelGuidance(members: node.memberBlock.members, modelName: node.name.text)
       if includeIdioms { checkModelInitialisation(node) }
+    }
+    return .visitChildren
+  }
+
+  override func visit(_ node: ExtensionDeclSyntax) -> SyntaxVisitorContinueKind {
+    if
+      node.extendedType.words.count == 1,
+      let modelName = node.extendedType.words.first,
+      types.models.contains(modelName)
+    {
+      checkModelGuidance(members: node.memberBlock.members, modelName: modelName)
     }
     return .visitChildren
   }
@@ -108,27 +114,17 @@ final class UsageVisitor: SyntaxVisitor {
 
   override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
     checkEffectCapacity(node)
-    guard
-      let member = node.calledExpression.as(MemberAccessExprSyntax.self),
-      let base = member.base
-    else { return .visitChildren }
+    guard let member = node.calledExpression.as(MemberAccessExprSyntax.self) else { return .visitChildren }
     let method = member.declName.baseName.text
+    if includeIdioms, method == "all" {
+      checkRedundantActionCompletion(node, member: member)
+    }
+    guard let base = member.base else { return .visitChildren }
     if method == "makeViewModel", node.arguments.isEmpty, isRoutedFactory(base) {
-      report(Syntax(member.declName), "routed-factory-without-router", "Let the routed host supply the router to this factory.")
+      emit(Syntax(member.declName), .routedFactoryWithoutRouter, "Let the routed host supply the router to this factory.")
     }
     if method == "run" || method == "runWithContext" || method == "enqueue" {
       checkEffect(node, base: base, method: method)
-    }
-    if
-      includeIdioms, method == "all", types.matches(base.words, module: "VISOR", name: "ActionCompletion"),
-      node.arguments.count == 1, let argument = node.arguments.first, argument.label == nil,
-      let array = argument.expression.as(ArrayExprSyntax.self), array.elements.count < 2
-    {
-      warn(
-        Syntax(member.declName),
-        "redundant-action-completion",
-        array.elements.isEmpty ? "Use ActionCompletion.completed for no work." : "Use the single completion directly.",
-      )
     }
     return .visitChildren
   }
@@ -141,10 +137,48 @@ final class UsageVisitor: SyntaxVisitor {
 
   // MARK: Private
 
+  private func checkRedundantActionCompletion(_ node: FunctionCallExprSyntax, member: MemberAccessExprSyntax) {
+    guard
+      node.arguments.count == 1, let argument = node.arguments.first, argument.label == nil,
+      let array = argument.expression.as(ArrayExprSyntax.self), array.elements.count < 2
+    else { return }
+    let isActionCompletion =
+      if let base = member.base {
+        types.matches(base.words, at: node, module: "VISOR", name: "ActionCompletion")
+      } else {
+        hasActionCompletionContext(node)
+      }
+    guard isActionCompletion else { return }
+    emit(
+      Syntax(member.declName),
+      .redundantActionCompletion,
+      array.elements.isEmpty ? "Use ActionCompletion.completed for no work." : "Use the single completion directly.",
+    )
+  }
+
+  private func hasActionCompletionContext(_ node: FunctionCallExprSyntax) -> Bool {
+    guard types.modules.contains("VISOR") else { return false }
+    if
+      let returnStmt = node.parent?.as(ReturnStmtSyntax.self),
+      let function = returnStmt.nearest(FunctionDeclSyntax.self),
+      let returnType = function.signature.returnClause?.type
+    {
+      return types.matches(returnType.words, at: node, module: "VISOR", name: "ActionCompletion")
+    }
+    if
+      let initializer = node.parent?.as(InitializerClauseSyntax.self),
+      let binding = initializer.parent?.as(PatternBindingSyntax.self),
+      let type = binding.typeAnnotation?.type
+    {
+      return types.matches(type.words, at: node, module: "VISOR", name: "ActionCompletion")
+    }
+    return false
+  }
+
   private func checkObservationSource(_ node: PatternBindingSyntax, _ expression: ExprSyntax) {
     guard
       let type = node.typeAnnotation?.type,
-      types.matches(Array(type.words.prefix { $0 != "<" }), module: "VISORObservation", name: "ObservationSource")
+      types.matches(Array(type.words.prefix { $0 != "<" }), at: node, module: "VISORObservation", name: "ObservationSource")
     else { return }
     if
       let call = expression.as(FunctionCallExprSyntax.self),
@@ -153,14 +187,15 @@ final class UsageVisitor: SyntaxVisitor {
     {
       if
         let base = member.base,
-        !types.matches(Array(base.words.prefix { $0 != "<" }), module: "VISORObservation", name: "ObservationSource")
+        !types.matches(Array(base.words.prefix { $0 != "<" }), at: call, module: "VISORObservation", name: "ObservationSource")
       { return }
     } else if
       let member = expression.as(MemberAccessExprSyntax.self),
       member.declName.baseName.text == "source",
       let call = member.base?.as(FunctionCallExprSyntax.self),
       types.matches(
-        Array(call.calledExpression.words.prefix { $0 != "<" }),
+        constructorTypeWords(call),
+        at: call,
         module: "VISORObservation",
         name: "ObservationChannel",
       )
@@ -169,35 +204,71 @@ final class UsageVisitor: SyntaxVisitor {
     } else {
       return
     }
-    report(
+    emit(
       Syntax(expression),
-      "unstable-observation-source",
+      .unstableObservationSource,
       "Store the source or channel once so every read returns the same observation source.",
     )
   }
 
   private func checkModalIdentity(_ node: PatternBindingSyntax, _ expression: ExprSyntax) {
+    let uuidCall: FunctionCallExprSyntax? =
+      if let direct = expression.as(FunctionCallExprSyntax.self) {
+        direct
+      } else if
+        let member = expression.as(MemberAccessExprSyntax.self),
+        member.declName.baseName.text == "uuidString",
+        let base = member.base?.as(FunctionCallExprSyntax.self)
+      {
+        base
+      } else {
+        nil
+      }
     guard
-      node.pattern.words == ["id"], let call = expression.as(FunctionCallExprSyntax.self),
+      node.pattern.words == ["id"],
+      let call = uuidCall,
       call.arguments.isEmpty,
-      types.matches(call.calledExpression.words, module: "Foundation", name: "UUID"),
+      types.matches(
+        constructorTypeWords(call),
+        at: call,
+        modules: ["Foundation", "SwiftUI"],
+        qualifier: "Foundation",
+        name: "UUID",
+      ),
       let variable = node.nearest(VariableDeclSyntax.self), variable.parent?.is(MemberBlockItemSyntax.self) == true,
       !variable.modifiers.contains(where: { ["static", "class"].contains($0.name.text) }),
       let owner = node.nearest(MemberBlockSyntax.self)?.parent,
-      let inherited = (owner.as(EnumDeclSyntax.self)?.inheritanceClause ?? owner.as(StructDeclSyntax.self)?.inheritanceClause ??
-        owner.as(ClassDeclSyntax.self)?.inheritanceClause ?? owner.as(ExtensionDeclSyntax.self)?.inheritanceClause)?
-        .inheritedTypes,
-      inherited.contains(where: { entry in
-        ["SheetDestination", "FullScreenDestination"].contains {
-          types.matches(entry.type.words, module: "VISOR", name: $0)
-        }
-      })
+      isModalDestinationOwner(owner)
     else { return }
-    report(
+    emit(
       Syntax(call),
-      "unstable-modal-identity",
+      .unstableModalIdentity,
       "Create the destination ID once. A new UUID on each read changes the presentation identity.",
     )
+  }
+
+  private func isModalDestinationOwner(_ owner: Syntax) -> Bool {
+    let inherited = (owner.as(EnumDeclSyntax.self)?.inheritanceClause ??
+      owner.as(StructDeclSyntax.self)?.inheritanceClause ??
+      owner.as(ClassDeclSyntax.self)?.inheritanceClause ??
+      owner.as(ExtensionDeclSyntax.self)?.inheritanceClause)?
+      .inheritedTypes
+    if
+      let inherited,
+      inherited.contains(where: { entry in
+        ["SheetDestination", "FullScreenDestination", "PresentableDestination"].contains {
+          types.matches(entry.type.words, at: entry, module: "VISOR", name: $0)
+        }
+      })
+    {
+      return true
+    }
+    let ownerName = owner.as(EnumDeclSyntax.self)?.name.text ??
+      owner.as(StructDeclSyntax.self)?.name.text ??
+      owner.as(ClassDeclSyntax.self)?.name.text ??
+      (owner.as(ExtensionDeclSyntax.self).flatMap { $0.extendedType.words.count == 1 ? $0.extendedType.words.first : nil })
+    guard let ownerName else { return false }
+    return types.modalDestinations.contains(ownerName)
   }
 
   private func isRoutedFactory(_ base: ExprSyntax) -> Bool {
@@ -211,6 +282,7 @@ final class UsageVisitor: SyntaxVisitor {
     else { return false }
     let words = member.base?.words ?? definition?.typeAnnotation?.type.words ?? []
     if words.count == 3, words[1...] == [".", "Factory"], types.models.contains(words[0]) { return true }
-    return words.contains("<") && types.matches(Array(words.prefix { $0 != "<" }), module: "VISOR", name: "ViewModelFactory")
+    return words.contains("<") &&
+      types.matches(Array(words.prefix { $0 != "<" }), at: base, module: "VISOR", name: "ViewModelFactory")
   }
 }

@@ -31,6 +31,28 @@ struct EffectStateTests {
   }
 
   @Test
+  func `Stale effect commits are caught inside do and if blocks and with implicit self`() {
+    let findings = lint(#"""
+    import VISOR
+    @ViewModel final class Model {
+      let search = LatestEffect()
+      func load() {
+        search.runWithContext { [weak self, service] context in
+          do {
+            var result = [String]()
+            result = try await service.refresh()
+            updateState(\.items, to: result)
+          } catch {}
+        }
+      }
+    }
+    """#)
+    #expect(findings.map(\.rule) == ["stale-effect-commit"])
+    #expect(findings.first?.severity == .warning)
+    #expect(findings.first?.line == 9)
+  }
+
+  @Test
   func `A queued state argument may change between submission and execution`() {
     let findings = lint("""
       import VISOR
@@ -50,5 +72,27 @@ struct EffectStateTests {
     #expect(findings.map(\.rule) == ["queued-state-reread"])
     #expect(findings.first?.severity == .warning)
     #expect(findings.first?.line == 5)
+  }
+
+  @Test
+  func `Queued state rereads are caught in local bindings, nested properties, and conditions`() {
+    let findings = lint("""
+      import VISOR
+      @ViewModel final class Model {
+        let writes = SerialEffectQueue()
+        func save() {
+          writes.enqueue {
+            let name = self.state.name
+            await service.save(name)
+          }
+          writes.enqueue {
+            if self.state.isEnabled { await service.save(self.state.user.name) }
+          }
+        }
+      }
+      """)
+    #expect(findings.map(\.rule) == ["queued-state-reread", "queued-state-reread"])
+    #expect(findings.allSatisfy { $0.severity == .warning })
+    #expect(findings.map(\.line) == [6, 10])
   }
 }

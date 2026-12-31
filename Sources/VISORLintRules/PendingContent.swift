@@ -18,9 +18,9 @@ extension UsageVisitor {
 
   private func reportEmptyPendingContent(_ node: Syntax?) {
     guard let node else { return }
-    report(
+    emit(
       node,
-      "empty-pending-content",
+      .emptyPendingContent,
       "Empty pending content can prevent the lazy model from starting. Use Color.clear or ProgressView() instead.",
     )
   }
@@ -65,13 +65,16 @@ extension UsageVisitor {
     guard let call = expression.as(FunctionCallExprSyntax.self) else { return nil }
     if
       let member = call.calledExpression.as(MemberAccessExprSyntax.self), let base = member.base,
-      ["frame", "padding", "hidden", "opacity", "background"].contains(member.declName.baseName.text)
+      ["frame", "padding", "hidden", "opacity", "background", "ignoresSafeArea", "accessibilityHidden", "id"]
+        .contains(member.declName.baseName.text)
     {
       return emptyBranch(base, onlyChild: onlyChild)
     }
     guard var path = memberPath(call.calledExpression) else { return nil }
     if path.last == "init" { path.removeLast() }
-    guard let name = path.last, path == ["SwiftUI", name] || (path == [name] && !types.declaredTypes.contains(name))
+    guard
+      let name = path.last,
+      path == ["SwiftUI", name] || (path == [name] && !types.isUnqualifiedSymbolShadowed(name, at: call))
     else { return nil }
     switch name {
     case "EmptyView" where call.arguments.isEmpty && call.trailingClosure == nil:

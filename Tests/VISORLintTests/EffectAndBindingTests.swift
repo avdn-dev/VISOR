@@ -84,11 +84,15 @@ struct EffectAndBindingTests {
       let first = SerialEffectQueue(capacity: 0)
       let second = VISOR.SerialEffectQueue(capacity: -12)
       let third: SerialEffectQueue = .init(capacity: 0x00)
+      let fourth = SerialEffectQueue(capacity: +0)
+      let fifth = SerialEffectQueue(capacity: (-1))
       let valid = SerialEffectQueue(capacity: 1)
       let inferred = SerialEffectQueue(capacity: limit)
       let other = AnotherQueue(capacity: 0)
       """
-    #expect(lint(source).map(\.rule) == Array(repeating: "invalid-effect-capacity", count: 3))
+    let findings = lint(source)
+    #expect(findings.map(\.rule) == Array(repeating: "invalid-effect-capacity", count: 5))
+    #expect(findings.allSatisfy { $0.severity == .error })
     #expect(lint("import VISOR\nstruct SerialEffectQueue { let capacity: Int }\nlet x = SerialEffectQueue(capacity: 0)").isEmpty)
   }
 
@@ -116,6 +120,7 @@ struct EffectAndBindingTests {
       """
     let findings = lint(source)
     #expect(findings.map(\.rule) == Array(repeating: "serial-effect-self-dependency", count: 3))
+    #expect(findings.allSatisfy { $0.severity == .error })
     #expect(findings.map(\.line) == [7, 8, 10])
   }
 
@@ -175,5 +180,39 @@ struct EffectAndBindingTests {
     let findings = lint(source, includeIdioms: true)
     #expect(findings.map(\.rule) == ["unjoined-action-effect", "redundant-action-completion", "redundant-action-completion"])
     #expect(findings.allSatisfy { $0.severity == .warning })
+  }
+
+  @Test
+  func `Unjoined switch effects and implicit redundant completions are reported`() {
+    let source = """
+      import VISOR
+      @ViewModel final class Editor {
+        let owner = LatestEffect()
+        func handle(_ action: Action) -> ActionCompletion {
+          switch action {
+          case .save:
+            owner.run { 42 }
+          case .refresh:
+            _ = owner.run { 99 }
+          case .reset:
+            return .all([])
+          case .single:
+            return .all([owner.run { 7 }.completion])
+          }
+          return .completed
+        }
+      }
+      """
+    let standard = lint(source)
+    #expect(standard.map(\.rule) == ["unjoined-action-effect", "unjoined-action-effect"])
+    #expect(standard.allSatisfy { $0.severity == .warning })
+    let idioms = lint(source, includeIdioms: true)
+    #expect(idioms.map(\.rule) == [
+      "redundant-action-completion",
+      "redundant-action-completion",
+      "unjoined-action-effect",
+      "unjoined-action-effect",
+    ])
+    #expect(idioms.allSatisfy { $0.severity == .warning })
   }
 }

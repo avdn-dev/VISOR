@@ -23,9 +23,9 @@ extension UsageVisitor {
           function.name.text == "toolbar", function.signature.parameterClause.parameters.count == 1,
           let parameter = function.signature.parameterClause.parameters.first, isToolbarStatus(parameter.type)
         {
-          warn(
+          emit(
             Syntax(function.name),
-            "misplaced-lazy-presentation",
+            .misplacedLazyPresentation,
             "Declare `private func toolbar(_ status: Status)` in `\(view.name.text)` so @LazyViewModel can mount the toolbar.",
           )
         } else if let property = member.decl.as(VariableDeclSyntax.self) {
@@ -34,9 +34,9 @@ extension UsageVisitor {
               let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier,
               ["pendingContent", "failureContent"].contains(name.text)
             else { continue }
-            warn(
+            emit(
               Syntax(name),
-              "misplaced-lazy-presentation",
+              .misplacedLazyPresentation,
               "Move `\(name.text)` into `\(view.name.text)` so @LazyViewModel can include it in the mounted view.",
             )
           }
@@ -44,7 +44,7 @@ extension UsageVisitor {
       }
     }
     for finding in PreparedAccess.find(in: view, extensions: extensions) {
-      report(Syntax(finding.reference), "early-lazy-access", finding.message)
+      emit(Syntax(finding.reference), .earlyLazyAccess, finding.message)
     }
 
     func isToolbarStatus(_ type: TypeSyntax) -> Bool {
@@ -57,7 +57,7 @@ extension UsageVisitor {
       } else {
         return false
       }
-      return types.matches(path, module: "VISOR", name: "LazyViewModelStatus")
+      return types.matches(path, at: type, module: "VISOR", name: "LazyViewModelStatus")
     }
   }
 }

@@ -3,13 +3,13 @@
 import SwiftSyntax
 
 extension UsageVisitor {
-  func checkModelGuidance(_ model: ClassDeclSyntax) {
-    for member in model.memberBlock.members {
+  func checkModelGuidance(members: MemberBlockItemListSyntax, modelName: String) {
+    for member in members {
       if let function = member.decl.as(FunctionDeclSyntax.self), let body = function.body {
         let parameters = function.signature.parameterClause.parameters
         let isActionHandler = function.name.text == "handle" &&
           parameters.count == 1 && parameters.first?.firstName.text == "_" &&
-          ["Action", "Self.Action", "\(model.name.text).Action"].contains(parameters.first?.type.trimmedDescription) &&
+          ["Action", "Self.Action", "\(modelName).Action"].contains(parameters.first?.type.trimmedDescription) &&
           ["ActionCompletion", "VISOR.ActionCompletion"].contains(function.signature.returnClause?.type.trimmedDescription) &&
           !function.modifiers.contains { ["static", "class"].contains($0.name.text) }
         GuidanceVisitor(usage: self, actionHandler: isActionHandler).walk(body)
@@ -43,14 +43,19 @@ private final class GuidanceVisitor: SyntaxVisitor {
   }
 
   override func visit(_: ClosureExprSyntax) -> SyntaxVisitorContinueKind {
-    .skipChildren
+    closureDepth += 1
+    return .visitChildren
+  }
+
+  override func visitPost(_: ClosureExprSyntax) {
+    closureDepth -= 1
   }
 
   override func visit(_ call: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
-    if actionHandler, isTaskCreation(call) {
-      usage.report(
+    if actionHandler, closureDepth == 0, isTaskCreation(call) {
+      usage.emit(
         Syntax(call.calledExpression),
-        "task-in-action-handler",
+        .taskInActionHandler,
         "Submit asynchronous action work to a retained effect and return its completion.",
       )
     } else if
@@ -59,9 +64,9 @@ private final class GuidanceVisitor: SyntaxVisitor {
       call.additionalTrailingClosures.contains(where: { $0.label.text == "onChange" }) ||
       (call.arguments.count == 1 && call.trailingClosure != nil)
     {
-      usage.warn(
+      usage.emit(
         Syntax(call.calledExpression),
-        "manual-model-observation",
+        .manualModelObservation,
         "Consider a producer-owned observation source with @Bound or @Reaction for model state.",
       )
     }
@@ -72,6 +77,7 @@ private final class GuidanceVisitor: SyntaxVisitor {
 
   private let usage: UsageVisitor
   private let actionHandler: Bool
+  private var closureDepth = 0
 
   private func isTaskCreation(_ call: FunctionCallExprSyntax) -> Bool {
     guard call.trailingClosure != nil || call.arguments.contains(where: { $0.label?.text == "operation" })
@@ -91,6 +97,6 @@ private final class GuidanceVisitor: SyntaxVisitor {
   /// These APIs can be available without an explicit import in this file.
   private func matches(_ expression: ExprSyntax, module: String, name: String) -> Bool {
     let path = memberPath(expression)
-    return path == [module, name] || (path == [name] && !usage.types.declaredTypes.contains(name))
+    return path == [module, name] || (path == [name] && !usage.types.isUnqualifiedSymbolShadowed(name, at: expression))
   }
 }

@@ -62,23 +62,28 @@ struct ModelChecksTests {
     let findings = lint("""
       import VISOR
       import VISORObservation
+      final class Service {
+        @ObservationState var status = 0
+        let snapshots: ObservationSource<Status>
+        func listen() async throws {
+          for try await value in snapshots { apply(value) }
+        }
+      }
       @ViewModel final class Model {
         let snapshots: ObservationSource<Status>
+        let channel = ObservationChannel(0)
+        let service: Service
         let events: AsyncStream<Int>
         func listen() async throws {
           for try await value in snapshots { apply(value) }
+          for try await value in channel.source { apply(value) }
+          for try await value in service.statusSnapshots { apply(value) }
           for await event in events { log(event) }
         }
       }
-      final class Service {
-        let snapshots: ObservationSource<Status>
-        func listen() async throws {
-          for try await value in snapshots { apply(value) }
-        }
-      }
       """)
-    #expect(findings.map(\.rule) == ["prefer-declarative-observation"])
-    #expect(findings.first?.severity == .warning)
+    #expect(findings.map(\.rule) == Array(repeating: "prefer-declarative-observation", count: 3))
+    #expect(findings.allSatisfy { $0.severity == .warning })
   }
 
   @Test

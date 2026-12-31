@@ -24,7 +24,30 @@ struct GuidanceTests {
       """
     let findings = lint(source)
     #expect(findings.map(\.rule) == Array(repeating: "task-in-action-handler", count: 4))
+    #expect(findings.allSatisfy { $0.severity == .error })
     #expect(findings.map(\.line) == [6, 8, 9, 10])
+  }
+
+  @Test
+  func `Model guidance checks also run in same-file extensions and nested tracking closures`() {
+    let source = """
+      import Observation
+      import VISOR
+      @ViewModel final class Player {}
+      extension Player {
+        func handle(_ action: Action) -> ActionCompletion {
+          Task { await play() }
+          return .completed
+        }
+        func watch() {
+          Task { withObservationTracking { read() } onChange: { watch() } }
+        }
+      }
+      """
+    let findings = lint(source)
+    #expect(findings.map(\.rule) == ["task-in-action-handler", "manual-model-observation"])
+    #expect(findings.map(\.severity) == [.error, .warning])
+    #expect(findings.map(\.line) == [6, 10])
   }
 
   @Test

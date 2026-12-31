@@ -27,7 +27,37 @@ struct UsageTests {
     """#
     let findings = lint(source)
     #expect(findings.map(\.rule) == ["recursive-state-binding"])
+    #expect(findings.first?.severity == .error)
     #expect(findings.first?.line == 10)
+  }
+
+  @Test
+  func `Recursive binding checks work across multi-case switches, compound writes, and extensions`() {
+    let source = #"""
+    import VISOR
+    @ViewModel final class Counter {
+      enum Action {
+        @StateBinding(\State.count) case setCount(Int)
+        case other
+      }
+    }
+    extension Counter {
+      func handle(_ action: Action) -> ActionCompletion {
+        switch action {
+        case .other:
+          let bindings = OtherBindings()
+          bindings.count.wrappedValue = 0
+        case .setCount(let value), .other:
+          bindings.count.wrappedValue += value
+        }
+        return .completed
+      }
+    }
+    """#
+    let findings = lint(source)
+    #expect(findings.map(\.rule) == ["recursive-state-binding"])
+    #expect(findings.first?.severity == .error)
+    #expect(findings.first?.line == 15)
   }
 
   @Test
@@ -42,7 +72,9 @@ struct UsageTests {
         var temporary: ObservationSource<Int> { get { return ObservationChannel(0).source } }
       }
       """
-    #expect(lint(source).map(\.rule) == ["unstable-observation-source", "unstable-observation-source"])
+    let findings = lint(source)
+    #expect(findings.map(\.rule) == ["unstable-observation-source", "unstable-observation-source"])
+    #expect(findings.allSatisfy { $0.severity == .error })
   }
 
   @Test
@@ -51,6 +83,7 @@ struct UsageTests {
       import VISOR
       func load() {
         LatestEffect().run { 42 }
+        LatestEffect.init().run { 42 }
         VISOR.ConcurrentEffects().run { 42 }
         SerialEffectQueue().enqueue { 42 }
         let owner = LatestEffect()
@@ -58,7 +91,7 @@ struct UsageTests {
       }
       """
     let findings = lint(source)
-    #expect(findings.map(\.rule) == Array(repeating: "unretained-effect-owner", count: 3))
+    #expect(findings.map(\.rule) == Array(repeating: "unretained-effect-owner", count: 4))
     #expect(findings.allSatisfy { $0.severity == .error })
   }
 
@@ -81,7 +114,9 @@ struct UsageTests {
         }
       }
       """
-    #expect(lint(source).map(\.rule) == ["effect-waits-for-itself"])
+    let findings = lint(source)
+    #expect(findings.map(\.rule) == ["effect-waits-for-itself"])
+    #expect(findings.first?.severity == .error)
   }
 
   @Test
@@ -99,7 +134,34 @@ struct UsageTests {
         }
       }
       """
-    #expect(lint(source).map(\.rule) == Array(repeating: "strong-effect-owner", count: 3))
+    let findings = lint(source)
+    #expect(findings.map(\.rule) == Array(repeating: "strong-effect-owner", count: 3))
+    #expect(findings.allSatisfy { $0.severity == .error })
+  }
+
+  @Test
+  func `Strong effect owner catches nested closures and bound instance methods`() {
+    let source = """
+      import VISOR
+      final class Editor {
+        let worker = LatestEffect()
+        let storedOperation: () async -> Int = { 1 }
+        func load() async -> Int { 42 }
+        func apply(_ value: Int) {}
+        func save() {
+          worker.run(for: self) { [service] in await service.load() } receive: { _, value in
+            withAnimation { self.apply(value) }
+          }
+          worker.run(for: self, operation: self.load) { model, value in model.apply(value) }
+          worker.run(for: self, operation: load) { model, value in model.apply(value) }
+          worker.run(for: self, operation: self.storedOperation) { model, value in model.apply(value) }
+        }
+      }
+      """
+    let findings = lint(source)
+    #expect(findings.map(\.rule) == Array(repeating: "strong-effect-owner", count: 3))
+    #expect(findings.allSatisfy { $0.severity == .error })
+    #expect(findings.map(\.line) == [9, 11, 12])
   }
 
   @Test
@@ -119,7 +181,9 @@ struct UsageTests {
         replaced.makeViewModel()
       }
       """
-    #expect(lint(source).map(\.rule) == ["routed-factory-without-router", "routed-factory-without-router"])
+    let findings = lint(source)
+    #expect(findings.map(\.rule) == ["routed-factory-without-router", "routed-factory-without-router"])
+    #expect(findings.allSatisfy { $0.severity == .error })
   }
 
   @Test
@@ -134,7 +198,32 @@ struct UsageTests {
       }
       struct Unrelated: Identifiable { var id: UUID { UUID() } }
       """
-    #expect(lint(source).map(\.rule) == ["unstable-modal-identity"])
+    let findings = lint(source)
+    #expect(findings.map(\.rule) == ["unstable-modal-identity"])
+    #expect(findings.first?.severity == .error)
+  }
+
+  @Test
+  func `Modal identity checks work with SwiftUI re-exports, uuidString, PresentableDestination, and extensions`() {
+    let source = """
+      import SwiftUI
+      import VISOR
+      enum SheetModal: SheetDestination {
+        case settings
+        var id: UUID { UUID() }
+      }
+      struct PresentableModal: PresentableDestination {
+        var id: String { UUID().uuidString }
+      }
+      struct ExtendedModal {
+        var id: UUID { UUID.init() }
+      }
+      extension ExtendedModal: FullScreenDestination {}
+      """
+    let findings = lint(source)
+    #expect(findings.map(\.rule) == Array(repeating: "unstable-modal-identity", count: 3))
+    #expect(findings.allSatisfy { $0.severity == .error })
+    #expect(findings.map(\.line) == [5, 8, 11])
   }
 
   @Test
