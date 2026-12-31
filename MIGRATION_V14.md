@@ -110,18 +110,30 @@ The macro cannot see members in extensions. Use properties for `pendingContent`
 and `failureContent`. The compiler diagnoses methods with these names.
 Use `private func toolbar(_ status: Status)` for persistent controls.
 
-A stored static placeholder suits fixed content. When a modifier returns
-`some View`, give the stored property an explicit opaque type so Swift can
-accept the initialiser.
+A stored static placeholder suits fixed content. For modified or multi-view
+placeholders, extract a dedicated concrete `View` type so SwiftUI gets its own
+invalidation boundary and view-helper checks do not flag an opaque `some View`
+property outside `body`.
 
 ```swift
-private static let pendingContent: some View = ProgressView().padding()
+private static let pendingContent = SettingsPendingView()
+
+private struct SettingsPendingView: View {
+  var body: some View {
+    ProgressView().padding()
+  }
+}
 ```
 
-A computed property can use component inputs. The defaults are a transparent
-pending view and an unavailable message on failure. An empty pending branch
-can leave SwiftUI without a child to start preparation. Remove the override
-or return a real view in each branch.
+When a placeholder depends on caller inputs, prefer a stored `private let`
+holding a concrete `View` initialised in `init`, or a computed property when it
+also reads local `@State` or `@Environment`. If a stored property holds a
+modified view inline instead of a dedicated `View` type, give it an explicit
+`: some View` type annotation so Swift accepts the initialiser.
+
+The defaults are a transparent pending view and an unavailable message on
+failure. An empty pending branch can leave SwiftUI without a child to start
+preparation. Remove the override or return a real view in each branch.
 Check `ViewThatFits` and sibling spacing in layouts with custom placeholders.
 
 The toolbar stays mounted during preparation. Its state can also be absent

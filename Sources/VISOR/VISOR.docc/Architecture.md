@@ -153,10 +153,13 @@ Declare optional `pendingContent` and `failureContent` properties on the
 component. They can use ordinary inputs and local state. The first replaces
 the transparent placeholder during preparation. Use a view that mounts,
 such as `ProgressView()`. The `empty-pending-content` lint rule catches
-common empty branches. A fixed, stateless placeholder can use
-`private static let pendingContent = ProgressView()`. Use an instance
-property when the placeholder needs ordinary inputs. Keep model state
-out of both properties.
+common empty branches. For fixed content, use `private static let` with a
+concrete `View` type, such as `private static let pendingContent = ProgressView()`,
+or extract a dedicated `View` struct when the placeholder has modifiers or
+multiple views so SwiftUI keeps a separate invalidation boundary. Use a stored
+instance `let` (initialised in `init`) when the placeholder depends on caller
+inputs, or a computed property when it also reads `@State` or `@Environment`.
+Keep model state out of both properties.
 The second property replaces the default unavailable view
 when observation fails. Show feature errors and retry controls in the
 prepared body. When observation pauses, the host shows a transparent view.

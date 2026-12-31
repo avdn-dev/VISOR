@@ -273,9 +273,12 @@ The factory creates one model per mounted component identity.
 | `viewModel` | Call an ordinary method, including async work owned by a SwiftUI task |
 
 Use ordinary closures for child controls. Keep helpers that read prepared
-inputs private. To customise `pendingContent` or `failureContent`, use a
-stored static property or a computed property. Keep the placeholders and
-toolbar in the component struct so the macro can see them.
+inputs private. To customise `pendingContent` or `failureContent`, prefer a
+stored property holding a concrete `View` type (`private static let` for fixed
+content, or a stored `private let` initialised in `init` when it depends on
+inputs), or use a computed property when it needs `@State` or `@Environment`.
+Keep the placeholders and toolbar in the component struct so the macro can see
+them.
 Use `private func toolbar(_ status: Status) -> some ToolbarContent`
 when a toolbar must remain available during preparation. Its state is optional.
 Keep independent screens, navigation and long-lived editor tasks in a parent

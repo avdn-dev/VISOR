@@ -14,7 +14,7 @@ import SwiftUI
 ///     LibraryContent(state: state, send: send)
 ///   }
 ///
-///   private var pendingContent: some View { ProgressView() }
+///   private static let pendingContent = ProgressView()
 /// }
 /// ```
 ///
