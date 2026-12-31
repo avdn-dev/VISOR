@@ -45,7 +45,7 @@ private final class PresentationModel {
 
 // MARK: - LazyViewModelPresentationTests
 
-@Suite("Lazy view presentation")
+@Suite("Lazy view presentation", .serialized)
 @MainActor
 struct LazyViewModelPresentationTests {
 
@@ -122,6 +122,37 @@ struct LazyViewModelPresentationTests {
     #expect(binding.wrappedValue)
   }
 
+  @Test(.timeLimit(.minutes(1)))
+  func `Retaining ready bindings does not retain its presentation`() async throws {
+    // Given
+    let channel = ObservationChannel("Library")
+    let preparation = ControllableOperation<Void, Never>()
+    let model = PresentationModel(source: channel.source, preparation: preparation)
+    var presentation: _LazyViewModelPresentation<PresentationModel>? = _LazyViewModelPresentation()
+    let retainedPresentation = { [weak presentation] in presentation }
+    _ = presentation?.prepare(factory: PresentationModel.Factory { model }, router: nil)
+    let ready = TestEventCounter()
+    let owner = _ViewModelObservationOwner<PresentationModel>(_visorDidBecomeReady: { ready.record() })
+    presentation?.owner = owner
+    let root = Task { await owner._visorRun(viewModel: model) }
+    defer { root.cancel() }
+    try await preparation.waitUntilStarted()
+    preparation.resolveAllInvocations(with: .success(()))
+    try await ready.wait()
+    let bindings = try #require(presentation?.readyBindings(for: model))
+
+    // When
+    presentation = nil
+    bindings.enabled.wrappedValue = true
+
+    // Then
+    #expect(retainedPresentation() == nil)
+    #expect(!model.state.enabled)
+
+    root.cancel()
+    await root.value
+  }
+
   @Test
   func `Retaining an action sender does not retain its presentation`() {
     // Given
@@ -195,6 +226,7 @@ struct LazyViewModelPresentationTests {
     // When - the policy pauses content before the owner has been told
     presentation._visorPolicyIsEnabled = false
     let policyPausedAction = presentation._visorActionSender(.enabledChanged(false))
+    oldBindings.enabled.wrappedValue = false
     presentation._visorPolicyIsEnabled = true
 
     // Then
@@ -587,6 +619,142 @@ extension LazyViewModelPresentationTests {
     #expect(!model.state.enabled)
     #expect(creations == 1)
     #expect(originalOwner._visorGenerationCount == 1)
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func `Stored ready bindings reject writes while a pausing policy withdraws content`() async throws {
+    // Given
+    let channel = ObservationChannel("Ready")
+    let preparation = ControllableOperation<Void, Never>()
+    let model = PresentationModel(source: channel.source, preparation: preparation)
+    let phase = PauseBindingsScenePhase()
+    let capture = PauseBindingsCapture()
+    let hostingView = NSHostingView(rootView: PauseBindingsHost(phase: phase, capture: capture)
+      .environment(PresentationModel.Factory { model }))
+    hostingView.frame = NSRect(x: 0, y: 0, width: 320, height: 200)
+    let window = NSWindow(
+      contentRect: hostingView.frame,
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false,
+    )
+    window.isReleasedWhenClosed = false
+    window.contentView = hostingView
+    window.orderFront(nil)
+    defer {
+      window.contentView = nil
+      window.close()
+    }
+    hostingView.layoutSubtreeIfNeeded()
+    try await preparation.waitUntilStarted()
+    preparation.resolveAllInvocations(with: .success(()))
+    try await capture.appeared.wait()
+    let firstBindings = try #require(capture.bindings.first)
+
+    // When
+    firstBindings.enabled.wrappedValue = true
+
+    // Then
+    #expect(model.state.enabled)
+
+    // When - the scene moves to the background and the stored binding writes during that transition
+    phase.value = .background
+    hostingView.layoutSubtreeIfNeeded()
+    try await capture.wroteOnBackground.wait()
+    firstBindings.enabled.wrappedValue = false
+
+    // Then
+    #expect(model.state.enabled)
+
+    // When - the scene returns and prepares a new observation generation
+    phase.value = .active
+    hostingView.layoutSubtreeIfNeeded()
+    try await preparation.waitUntilStarted(count: 2)
+    preparation.resolveAllInvocations(with: .success(()))
+    try await capture.appeared.wait(untilEventCount: 2)
+    let secondBindings = try #require(capture.bindings.last)
+    firstBindings.enabled.wrappedValue = false
+
+    // Then - the previous generation's bindings stay rejected
+    #expect(model.state.enabled)
+
+    // When - the new generation's bindings write
+    secondBindings.enabled.wrappedValue = false
+
+    // Then
+    #expect(!model.state.enabled)
+  }
+}
+
+// MARK: - PauseBindingsScenePhase
+
+@MainActor
+@Observable
+private final class PauseBindingsScenePhase {
+  var value = ScenePhase.active
+}
+
+// MARK: - PauseBindingsCapture
+
+@MainActor
+private final class PauseBindingsCapture {
+  let appeared = TestEventCounter()
+  let wroteOnBackground = TestEventCounter()
+  private(set) var bindings = [ViewModelBindings<PresentationModel>]()
+
+  func record(_ value: ViewModelBindings<PresentationModel>) {
+    bindings.append(value)
+    appeared.record()
+  }
+
+  func writeDuringBackgroundTransition() {
+    bindings.last?.enabled.wrappedValue = false
+    wroteOnBackground.record()
+  }
+}
+
+// MARK: - PauseBindingsHost
+
+private struct PauseBindingsHost: View {
+  let phase: PauseBindingsScenePhase
+  let capture: PauseBindingsCapture
+
+  var body: some View {
+    PauseBindingsBranch(isShown: true) {
+      PauseBindingsScreen(capture: capture)
+    }
+    .environment(\.scenePhase, phase.value)
+    .onChange(of: phase.value) { _, phase in
+      guard phase == .background else { return }
+      capture.writeDuringBackgroundTransition()
+    }
+  }
+}
+
+// MARK: - PauseBindingsScreen
+
+@LazyViewModel(PresentationModel.self, observationPolicy: .pauseInBackground)
+private struct PauseBindingsScreen: View {
+  let capture: PauseBindingsCapture
+
+  var body: some View {
+    Text(state.title)
+      .onAppear { capture.record(bindings) }
+  }
+}
+
+// MARK: - PauseBindingsBranch
+
+private struct PauseBindingsBranch<Content: View>: View {
+  let isShown: Bool
+  @ViewBuilder let content: () -> Content
+
+  var body: some View {
+    if isShown {
+      content()
+    } else {
+      Text("Hidden")
+    }
   }
 }
 #endif

@@ -37,8 +37,8 @@ public final class _LazyViewModelPresentation<VM: ViewModel>: _LazyViewModelStat
   package var owner: _ViewModelObservationOwner<VM>?
 
   /// Whether the observation policy allows content in the current scene phase,
-  /// as last evaluated by the content view. The sender outlives view updates,
-  /// so it reads this rather than capturing a scene phase.
+  /// as last evaluated by the content view. The sender and guarded bindings
+  /// outlive view updates, so they read this rather than capturing a scene phase.
   @ObservationIgnored package var _visorPolicyIsEnabled = true
 
   /// Dispatch for the presentation's sender. It reaches the model only while
@@ -86,9 +86,11 @@ public final class _LazyViewModelPresentation<VM: ViewModel>: _LazyViewModelStat
     {
       return cached.bindings
     }
-    let bindings = model.bindings._visorGuarded { [weak owner, weak model] in
-      guard let owner, let model, owner._visorGenerationCount == generation else { return false }
-      return owner._visorCanExposeContent(for: model, isEnabled: true)
+    let bindings = model.bindings._visorGuarded { [weak self, weak owner, weak model] in
+      guard let self, let owner, let model, self.owner === owner, owner._visorGenerationCount == generation else {
+        return false
+      }
+      return owner._visorCanExposeContent(for: model, isEnabled: _visorPolicyIsEnabled)
     }
     generationBindings = GenerationBindings(model: model, owner: owner, generation: generation, bindings: bindings)
     return bindings
