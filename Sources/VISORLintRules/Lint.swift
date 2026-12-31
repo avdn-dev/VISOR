@@ -5,14 +5,14 @@ import SwiftSyntax
 
 // MARK: - LintSeverity
 
-public enum LintSeverity: String, Sendable {
+public enum LintSeverity: String, Sendable, Encodable {
   case warning
   case error
 }
 
 // MARK: - LintFinding
 
-public struct LintFinding: Sendable {
+public struct LintFinding: Sendable, Encodable, Equatable {
   public let severity: LintSeverity
   public let path: String
   public let line: Int
@@ -21,34 +21,85 @@ public struct LintFinding: Sendable {
   public let message: String
 }
 
+// MARK: - LintConfiguration
+
+public struct LintConfiguration: Sendable, Equatable {
+
+  // MARK: Lifecycle
+
+  public init(
+    includeIdioms: Bool = false,
+    enabledRules: Set<LintRule>? = nil,
+    disabledRules: Set<LintRule> = [],
+  ) {
+    self.includeIdioms = includeIdioms
+    self.enabledRules = enabledRules
+    self.disabledRules = disabledRules
+  }
+
+  // MARK: Public
+
+  public let includeIdioms: Bool
+  public let enabledRules: Set<LintRule>?
+  public let disabledRules: Set<LintRule>
+
+  public func isEnabled(_ rule: LintRule) -> Bool {
+    if disabledRules.contains(rule) { return false }
+    if let enabledRules { return enabledRules.contains(rule) }
+    return !rule.requiresIdioms || includeIdioms
+  }
+
+  // MARK: Internal
+
+  var shouldRunIdiomVisitors: Bool {
+    includeIdioms || (enabledRules?.contains(where: \.requiresIdioms) == true)
+  }
+}
+
 public func lint(_ source: String, path: String = "input.swift", includeIdioms: Bool = false) -> [LintFinding] {
+  lint(source, path: path, configuration: LintConfiguration(includeIdioms: includeIdioms))
+}
+
+public func lint(
+  _ source: String,
+  path: String = "input.swift",
+  configuration: LintConfiguration,
+) -> [LintFinding] {
   guard source.contains("VISOR") else { return [] }
   let tree = Parser.parse(source: source)
   let types = ImportedTypes(tree)
   guard !types.modules.isDisjoint(with: ["VISOR", "VISORObservation", "VISORTesting"]) else { return [] }
   let converter = SourceLocationConverter(fileName: path, tree: tree)
+  let suppressions = InlineSuppressions(tree: tree, converter: converter, path: path)
+  let runIdioms = configuration.shouldRunIdiomVisitors
   var findings = [LintFinding]()
   func emit(_ node: Syntax, _ rule: LintRule, _ message: String) {
-    if rule.requiresIdioms, !includeIdioms { return }
+    guard configuration.isEnabled(rule) else { return }
     let location = converter.location(for: node.positionAfterSkippingLeadingTrivia)
-    findings.append(LintFinding(
+    let finding = LintFinding(
       severity: rule.defaultSeverity,
       path: path,
       line: location.line,
       column: location.column,
       rule: rule.id,
       message: message,
-    ))
+    )
+    if !suppressions.suppresses(finding) {
+      findings.append(finding)
+    }
   }
-  let visitor = UsageVisitor(types: types, includeIdioms: includeIdioms, emit: emit)
+  let visitor = UsageVisitor(types: types, includeIdioms: runIdioms, emit: emit)
   visitor.walk(tree)
   if types.modules.contains("VISORTesting") {
     checkObservationTests(
       in: tree,
       types: types,
-      includeIdioms: includeIdioms,
+      includeIdioms: runIdioms,
       emit: emit,
     )
+  }
+  if configuration.isEnabled(.invalidSuppression) {
+    findings.append(contentsOf: suppressions.invalidFindings)
   }
   return findings.sorted { ($0.line, $0.column, $0.rule) < ($1.line, $1.column, $1.rule) }
 }

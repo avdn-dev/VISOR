@@ -32,6 +32,7 @@ public enum LintRule: String, CaseIterable, Sendable {
   case staleEffectCommit = "stale-effect-commit"
   case unboundedSnapshotWait = "unbounded-snapshot-wait"
   case pollingInObservationTest = "polling-in-observation-test"
+  case invalidSuppression = "invalid-suppression"
 
   case preferActionSender = "prefer-action-sender"
   case preferSynthesisedInitialisation = "prefer-synthesised-initialisation"
@@ -78,6 +79,7 @@ public enum LintRule: String, CaseIterable, Sendable {
          .staleEffectCommit,
          .unboundedSnapshotWait,
          .pollingInObservationTest,
+         .invalidSuppression,
          .preferActionSender,
          .preferSynthesisedInitialisation,
          .preferEffectOwner,

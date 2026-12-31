@@ -658,6 +658,20 @@ struct RuleCatalogueContractTests {
           """,
       )
 
+    case .invalidSuppression:
+      ContractSample(
+        failing: """
+          import VISOR
+          // visor-lint:disable:next made-up-rule
+          let value = 1
+          """,
+        passing: """
+          import VISOR
+          // visor-lint:disable:next unretained-effect-owner - retained by test fixture
+          func submit() { LatestEffect().run {} }
+          """,
+      )
+
     case .preferActionSender:
       ContractSample(
         failing: """

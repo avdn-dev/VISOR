@@ -132,11 +132,27 @@ if ! grep -E 'TemporaryEffect.swift:.*\[unretained-effect-owner\]' "$workspace/r
 fi
 
 # Explicit relative paths must select only those inputs.
-run_lint Sources/Feature/StoredEffect.swift
+if ! run_lint Sources/Feature/StoredEffect.swift > "$workspace/clean" 2>&1 ||
+   grep -E 'warning:|error:' "$workspace/clean" >/dev/null; then
+  cat "$workspace/clean" >&2
+  echo "Expected clean file to report zero findings." >&2
+  exit 1
+fi
 if ! run_lint --idioms Sources/Feature/SingleCompletion.swift > "$workspace/selected" 2>&1 ||
    ! grep -F '[redundant-action-completion]' "$workspace/selected" >/dev/null ||
    grep -F '[manual-model-observation]' "$workspace/selected" >/dev/null; then
   cat "$workspace/selected" >&2
   echo "Expected --idioms to check only the selected file." >&2
+  exit 1
+fi
+if run_lint --idioms --strict Sources/Feature/SingleCompletion.swift > "$workspace/strict" 2>&1; then
+  cat "$workspace/strict" >&2
+  echo "Expected --strict to fail on warnings." >&2
+  exit 1
+fi
+if ! run_lint --list-rules --format json > "$workspace/rules" 2>&1 ||
+   ! grep -F '"invalid-suppression"' "$workspace/rules" >/dev/null; then
+  cat "$workspace/rules" >&2
+  echo "Expected --list-rules --format json to list rules via the plugin." >&2
   exit 1
 fi

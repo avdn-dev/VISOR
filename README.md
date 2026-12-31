@@ -95,10 +95,29 @@ executable from the selected VISOR checkout.
 swift run --package-path /path/to/VISOR visor-lint /path/to/App /path/to/AppTests
 ```
 
-Both commands accept `--idioms` before the paths. The executable prints the
-file, line, column, severity and rule ID for each finding. It exits with status
-0 for a clean run or warnings alone, 1 for lint errors and 2 for invalid inputs.
-The plugin reports errors to SwiftPM. Both tools leave source files unchanged.
+Both commands accept options before the paths:
+
+- `--idioms`: enable additional idiom suggestions.
+- `--strict` / `--warnings-as-errors`: exit with status 1 on warnings as well as errors.
+- `--format <text|json>`: emit plain diagnostics (default) or a JSON array of findings.
+- `--exclude <pattern>`: skip paths matching a glob or path segment (repeatable).
+- `--only <rule[,rule...]>`: run only the named rule IDs (repeatable).
+- `--disable <rule[,rule...]>`: skip the named rule IDs (repeatable).
+- `--list-rules`: print every rule ID, severity and mode (supports `--format json`).
+- `--version` / `--help`: print version or usage and exit.
+
+The executable prints the file, line, column, severity and rule ID for each finding. It exits with status 0 for a clean run or warnings alone (unless `--strict` is set), 1 for failing findings and 2 for invalid inputs or unreadable files. The plugin reports failures to SwiftPM. Both tools leave source files unchanged.
+
+To silence a reviewed finding on a specific line, place a line comment immediately before it or on the same line:
+
+```swift
+// visor-lint:disable:next discarded-action-completion - checks work in progress
+await test.perform { sut.handle(.refresh) }
+
+await test.perform { sut.handle(.refresh) } // visor-lint:disable:this discarded-action-completion - checks work in progress
+```
+
+Suppression comments require explicit rule IDs. Unknown or missing rule IDs report `invalid-suppression`.
 
 The following **errors** fail the command in both modes.
 
@@ -137,6 +156,7 @@ The following **warnings** run in both modes. Warnings do not fail the command.
 | `stale-effect-commit` | Check for cancellation before writing state after a suspension in `runWithContext` |
 | `unbounded-snapshot-wait` | Give a test or suite a time limit when it uses `waitUntil` on an explicitly typed observation source |
 | `polling-in-observation-test` | Replace a fixed loop of `Task.yield()` calls in an observation scope with an event or completion |
+| `invalid-suppression` | Fix an unknown or missing rule ID in a `visor-lint:disable` comment |
 
 The **additional warnings** below only run with `--idioms`. Check that each
 suggestion preserves the intended behaviour before changing the code.
