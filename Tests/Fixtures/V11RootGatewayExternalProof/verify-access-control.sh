@@ -3,13 +3,26 @@
 set -eu
 
 proof_directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-module_cache=${TMPDIR:-/tmp}/visor-v11-root-gateway-module-cache
+configuration=${VISOR_BUILD_CONFIGURATION:-debug}
 
-export CLANG_MODULE_CACHE_PATH=$module_cache
-export SWIFTPM_MODULECACHE_OVERRIDE=$module_cache
+case "$configuration" in
+  debug)
+    scratch_path="$proof_directory/.build"
+    ;;
+  release)
+    scratch_path="$proof_directory/.build/release-scratch"
+    ;;
+  *)
+    echo "Unsupported VISOR_BUILD_CONFIGURATION: $configuration" >&2
+    exit 2
+    ;;
+esac
 
 swift build \
   --package-path "$proof_directory" \
+  --scratch-path "$scratch_path" \
+  --disable-build-manifest-caching \
+  -c "$configuration" \
   --target RootGatewayAccessControlProbe
 
 # One whole-module compiler process type-checks each probe batch against the
@@ -17,7 +30,9 @@ swift build \
 # build may stop at its first failed compile job and hide the diagnostics
 # expected from the others. Type-checking ends before SIL diagnostics, so a
 # probe must be rejected by then.
-bin_path=$(swift build --package-path "$proof_directory" --show-bin-path)
+bin_path=$(swift build --package-path "$proof_directory" --scratch-path "$scratch_path" -c "$configuration" --show-bin-path)
+probe_module_cache="$bin_path/visor-probe-module-cache"
+mkdir -p "$probe_module_cache"
 
 # SwiftPM's native build system keeps modules in a Modules directory and
 # suffixes macro executables with -tool.
@@ -43,6 +58,10 @@ typecheck_probe() {
   target=$1
   shift
 
+  if [ "$configuration" = "debug" ]; then
+    set -- -D DEBUG "$@"
+  fi
+
   xcrun swiftc \
     -typecheck \
     -whole-module-optimization \
@@ -50,9 +69,8 @@ typecheck_probe() {
     -swift-version 6 \
     -parse-as-library \
     -target "$(uname -m)-apple-macosx14.0" \
-    -module-cache-path "$module_cache" \
+    -module-cache-path "$probe_module_cache" \
     -D SWIFT_PACKAGE \
-    -D DEBUG \
     -I "$modules_path" \
     -load-plugin-executable "$macro_plugin#VISORMacros" \
     -load-plugin-executable "$observation_macro_plugin#VISORObservationMacros" \

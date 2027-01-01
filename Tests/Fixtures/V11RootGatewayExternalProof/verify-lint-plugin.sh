@@ -2,14 +2,20 @@
 # Created by avdn-dev.
 set -eu
 
-repository=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
+proof_directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repository=$(CDPATH= cd -- "$proof_directory/../../.." && pwd)
+scratch_root=${VISOR_LINT_PLUGIN_SCRATCH_PATH:-"$proof_directory/.build/lint-plugin-proof"}
+fixture="$scratch_root/Consumer"
+build_scratch="$scratch_root/build"
 workspace=$(mktemp -d)
-trap 'rm -rf -- "$workspace"' EXIT
-fixture="$workspace/Consumer"
-mkdir -p "$fixture/Sources/Feature" "$fixture/Tests/FeatureTests"
-ln -s "$repository" "$workspace/VISOR"
+trap 'rm -rf -- "$workspace" "$fixture/Sources" "$fixture/Tests"' EXIT
 
-cat > "$fixture/Package.swift" <<'SWIFT'
+rm -rf -- "$fixture/Sources" "$fixture/Tests"
+mkdir -p "$fixture/Sources/Feature" "$fixture/Tests/FeatureTests" "$build_scratch"
+
+manifest_tmp="$workspace/Package.swift"
+escaped_repository=$(printf '%s\n' "$repository" | sed 's/\\/\\\\/g; s/"/\\"/g')
+cat > "$manifest_tmp" <<SWIFT
 // swift-tools-version: 6.2
 // Created by avdn-dev.
 import PackageDescription
@@ -17,13 +23,35 @@ import PackageDescription
 let package = Package(
   name: "Consumer",
   platforms: [.macOS(.v14)],
-  dependencies: [.package(path: "../VISOR")],
+  dependencies: [.package(name: "VISOR", path: "$escaped_repository")],
   targets: [
     .target(name: "Feature", dependencies: [.product(name: "VISOR", package: "VISOR")]),
     .testTarget(name: "FeatureTests", dependencies: ["Feature", .product(name: "VISOR", package: "VISOR")])
   ]
 )
 SWIFT
+if [ ! -f "$fixture/Package.swift" ] || ! cmp -s "$manifest_tmp" "$fixture/Package.swift"; then
+  cp "$manifest_tmp" "$fixture/Package.swift"
+fi
+
+if [ -n "${VISOR_SWIFT_SYNTAX_VERSION:-}" ]; then
+  if [ ! -f "$fixture/Package.resolved" ] || ! awk -v expected="$VISOR_SWIFT_SYNTAX_VERSION" '
+    /"identity"[[:space:]]*:[[:space:]]*"swift-syntax"/ { in_pin = 1; next }
+    in_pin && /"version"[[:space:]]*:/ {
+      line = $0
+      sub(/^.*"version"[[:space:]]*:[[:space:]]*"/, "", line)
+      sub(/".*$/, "", line)
+      found = (line == expected)
+      exit(found ? 0 : 1)
+    }
+    in_pin && /^[[:space:]]*\}/ { in_pin = 0 }
+    END { exit(found ? 0 : 1) }
+  ' "$fixture/Package.resolved"; then
+    swift package --package-path "$fixture" --scratch-path "$build_scratch" resolve
+    swift package --package-path "$fixture" --scratch-path "$build_scratch" resolve \
+      --version "$VISOR_SWIFT_SYNTAX_VERSION" swift-syntax
+  fi
+fi
 cat > "$fixture/Sources/Feature/StoredEffect.swift" <<'SWIFT'
 // Created by avdn-dev.
 import VISOR
@@ -67,7 +95,11 @@ func join(_ work: ActionCompletion) -> ActionCompletion {
 SWIFT
 
 run_lint() {
-  swift package --package-path "$fixture" visor-lint "$@"
+  swift package \
+    --package-path "$fixture" \
+    --scratch-path "$build_scratch" \
+    --disable-build-manifest-caching \
+    visor-lint "$@"
 }
 
 if ! run_lint > "$workspace/default" 2>&1 ||

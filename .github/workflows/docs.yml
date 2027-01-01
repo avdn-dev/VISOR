@@ -15,8 +15,31 @@ concurrency:
 jobs:
   build:
     runs-on: xcode-27
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+
+      - name: Identify Swift toolchain
+        id: toolchain
+        run: |
+          id=$({ swift --version; xcodebuild -version; pwd; printf '%s\n' "${VISOR_SWIFT_SYNTAX_VERSION:-}"; } | shasum -a 256 | awk '{print substr($1, 1, 12)}')
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+      - name: Cache DocC build
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            .build/docc
+            Package.resolved
+          key: visor-build-v1-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-docc-${{ hashFiles('Package.swift') }}
+          restore-keys: |
+            visor-build-v1-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-docc-
+
+      - name: Discard stale Package.resolved on partial cache restore
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: rm -f Package.resolved
 
       - name: Build documentation
         run: scripts/validate.sh documentation docs

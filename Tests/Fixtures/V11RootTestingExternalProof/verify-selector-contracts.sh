@@ -3,26 +3,96 @@
 set -eu
 
 proof_directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-module_cache=${TMPDIR:-/tmp}/visor-v11-root-selector-module-cache
+configuration=${VISOR_BUILD_CONFIGURATION:-debug}
 
-export CLANG_MODULE_CACHE_PATH=$module_cache
-export SWIFTPM_MODULECACHE_OVERRIDE=$module_cache
+case "$configuration" in
+  debug)
+    scratch_path="$proof_directory/.build"
+    ;;
+  release)
+    scratch_path="$proof_directory/.build/release-scratch"
+    ;;
+  *)
+    echo "Unsupported VISOR_BUILD_CONFIGURATION: $configuration" >&2
+    exit 2
+    ;;
+esac
 
 swift build \
   --package-path "$proof_directory" \
+  --scratch-path "$scratch_path" \
+  --disable-build-manifest-caching \
+  -c "$configuration" \
   --target RootTestingSelectorProbe
 
+# One whole-module compiler process type-checks the negative probes against the
+# prebuilt modules above without recompiling dependencies via -Xswiftc.
+bin_path=$(swift build --package-path "$proof_directory" --scratch-path "$scratch_path" -c "$configuration" --show-bin-path)
+probe_module_cache="$bin_path/visor-probe-module-cache"
+mkdir -p "$probe_module_cache"
+
+if [ -d "$bin_path/Modules" ]; then
+  modules_path=$bin_path/Modules
+else
+  modules_path=$bin_path
+fi
+
+if [ -x "$bin_path/VISORMacros-tool" ]; then
+  macro_plugin=$bin_path/VISORMacros-tool
+else
+  macro_plugin=$bin_path/VISORMacros
+fi
+
+if [ -x "$bin_path/VISORObservationMacros-tool" ]; then
+  observation_macro_plugin=$bin_path/VISORObservationMacros-tool
+else
+  observation_macro_plugin=$bin_path/VISORObservationMacros
+fi
+
+developer_dir=$(xcode-select -p)
+platform_dir="$developer_dir/Platforms/MacOSX.platform/Developer"
+swiftc_path=$(xcrun --find swiftc)
+toolchain_dir=$(CDPATH= cd -- "$(dirname -- "$swiftc_path")/../.." && pwd)
+
+typecheck_probe() {
+  if [ "$configuration" = "debug" ]; then
+    set -- -D DEBUG "$@"
+  fi
+
+  xcrun swiftc \
+    -typecheck \
+    -whole-module-optimization \
+    -module-name RootTestingSelectorProbe \
+    -swift-version 6 \
+    -parse-as-library \
+    -target "$(uname -m)-apple-macosx14.0" \
+    -module-cache-path "$probe_module_cache" \
+    -D SWIFT_PACKAGE \
+    -I "$modules_path" \
+    -I "$platform_dir/usr/lib" \
+    -F "$platform_dir/Library/Frameworks" \
+    -plugin-path "$toolchain_dir/usr/lib/swift/host/plugins/testing" \
+    -load-plugin-executable "$macro_plugin#VISORMacros" \
+    -load-plugin-executable "$observation_macro_plugin#VISORObservationMacros" \
+    "$@" \
+    "$proof_directory/Sources/RootTestingSelectorProbe"/*.swift
+}
+
+if ! baseline_output=$(typecheck_probe 2>&1); then
+  echo "The RootTestingSelectorProbe baseline must compile while no probe is enabled:" >&2
+  echo "$baseline_output" >&2
+  exit 1
+fi
+
 set +e
-probe_output=$(swift build \
-  --package-path "$proof_directory" \
-  --target RootTestingSelectorProbe \
-  -Xswiftc -DVISOR_PROBE_INTERNAL_SELECTOR \
-  -Xswiftc -DVISOR_PROBE_FILEPRIVATE_SELECTOR \
-  -Xswiftc -DVISOR_PROBE_PRIVATE_SELECTOR \
-  -Xswiftc -DVISOR_PROBE_COMPUTED_SELECTOR \
-  -Xswiftc -DVISOR_PROBE_BOUND_PROJECTION_SELECTOR \
-  -Xswiftc -DVISOR_PROBE_NESTED_SELECTOR \
-  -Xswiftc -DVISOR_PROBE_PROJECTING_OVERLOAD 2>&1)
+probe_output=$(typecheck_probe \
+  -DVISOR_PROBE_INTERNAL_SELECTOR \
+  -DVISOR_PROBE_FILEPRIVATE_SELECTOR \
+  -DVISOR_PROBE_PRIVATE_SELECTOR \
+  -DVISOR_PROBE_COMPUTED_SELECTOR \
+  -DVISOR_PROBE_BOUND_PROJECTION_SELECTOR \
+  -DVISOR_PROBE_NESTED_SELECTOR \
+  -DVISOR_PROBE_PROJECTING_OVERLOAD 2>&1)
 status=$?
 set -e
 

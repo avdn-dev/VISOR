@@ -15,6 +15,41 @@ permissions:
   contents: read
 
 jobs:
+  style:
+    name: Style and lint
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Identify Swift toolchain
+        id: toolchain
+        run: |
+          id=$({ swift --version; xcodebuild -version; pwd; printf '%s\n' "${VISOR_SWIFT_SYNTAX_VERSION:-}"; } | shasum -a 256 | awk '{print substr($1, 1, 12)}')
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+      - name: Cache style and lint build
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            .build
+            Package.resolved
+          key: visor-build-v1-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-style-lint-${{ hashFiles('Package.swift') }}
+          restore-keys: |
+            visor-build-v1-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-style-lint-
+
+      - name: Discard stale Package.resolved on partial cache restore
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: rm -f Package.resolved
+
+      - name: Check Airbnb Swift style
+        run: scripts/validate.sh style
+
+      - name: Check root VISOR lint command
+        run: swift package visor-lint --idioms
+
   test:
     name: Test
     runs-on: xcode-27
@@ -22,35 +57,89 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Identify Swift toolchain
+        id: toolchain
+        run: |
+          id=$({ swift --version; xcodebuild -version; pwd; printf '%s\n' "${VISOR_SWIFT_SYNTAX_VERSION:-}"; } | shasum -a 256 | awk '{print substr($1, 1, 12)}')
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+      - name: Cache root build
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            .build/release-scratch
+            Package.resolved
+          key: visor-build-v1-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-root-release-${{ hashFiles('Package.swift') }}
+          restore-keys: |
+            visor-build-v1-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-root-release-
+
+      - name: Discard stale Package.resolved on partial cache restore
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: rm -f Package.resolved
+
       - name: Test release configuration
         run: scripts/validate.sh root release
 
   external-boundaries:
     name: External boundaries (${{ matrix.name }})
     runs-on: xcode-27
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: Gateway
+            cache_key: gateway
             package: Tests/Fixtures/V11RootGatewayExternalProof
+            manifest: Tests/Fixtures/V11RootGatewayExternalProof/Package.swift
           - name: Testing
+            cache_key: testing
             package: Tests/Fixtures/V11RootTestingExternalProof
+            manifest: Tests/Fixtures/V11RootTestingExternalProof/Package.swift
           - name: Test doubles
+            cache_key: test-doubles
             package: Tests/Fixtures/V11RootTestDoublesExternalProof
+            manifest: Tests/Fixtures/V11RootTestDoublesExternalProof/Package.swift
     steps:
       - uses: actions/checkout@v4
+
+      - name: Identify Swift toolchain
+        id: toolchain
+        run: |
+          id=$({ swift --version; xcodebuild -version; pwd; printf '%s\n' "${VISOR_SWIFT_SYNTAX_VERSION:-}"; } | shasum -a 256 | awk '{print substr($1, 1, 12)}')
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+      - name: Cache external boundary build
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ${{ matrix.package }}/.build
+            ${{ matrix.package }}/Package.resolved
+          key: visor-build-v1-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-external-${{ matrix.cache_key }}-${{ hashFiles('Package.swift', matrix.manifest) }}
+          restore-keys: |
+            visor-build-v1-${{ runner.os }}-${{ steps.toolchain.outputs.id }}-external-${{ matrix.cache_key }}-
+
+      - name: Discard stale Package.resolved on partial cache restore
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: rm -f "${{ matrix.package }}/Package.resolved" "${{ matrix.package }}/.build/lint-plugin-proof/Consumer/Package.resolved"
 
       - name: Test release boundary
         run: scripts/validate.sh external release "${{ matrix.package }}"
 
-  api-boundaries:
-    name: API boundaries
-    runs-on: xcode-27
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
+      - name: Verify Gateway access-control and lint plugin contracts
+        if: matrix.package == 'Tests/Fixtures/V11RootGatewayExternalProof'
+        env:
+          VISOR_BUILD_CONFIGURATION: release
+        run: |
+          sh Tests/Fixtures/V11RootGatewayExternalProof/verify-access-control.sh
+          sh Tests/Fixtures/V11RootGatewayExternalProof/verify-lint-plugin.sh
 
-      - name: Verify inaccessible APIs remain inaccessible
-        run: scripts/validate.sh api
+      - name: Verify Testing selector contracts
+        if: matrix.package == 'Tests/Fixtures/V11RootTestingExternalProof'
+        env:
+          VISOR_BUILD_CONFIGURATION: release
+        run: sh Tests/Fixtures/V11RootTestingExternalProof/verify-selector-contracts.sh

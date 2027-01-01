@@ -15,8 +15,27 @@ run_stage() {
 
 usage() {
   printf '%s\n' \
-    "usage: scripts/validate.sh [root <debug|release|all> | external <debug|release|all> <package-path> | api | documentation [output-path]]" \
+    "usage: scripts/validate.sh [style | root <debug|release|all> | external <debug|release|all> <package-path> | api | documentation [output-path]]" \
     >&2
+}
+
+swift_syntax_already_pinned() {
+  resolved_file=$1
+  expected_version=$2
+
+  [ -f "$resolved_file" ] || return 1
+  awk -v expected="$expected_version" '
+    /"identity"[[:space:]]*:[[:space:]]*"swift-syntax"/ { in_pin = 1; next }
+    in_pin && /"version"[[:space:]]*:/ {
+      line = $0
+      sub(/^.*"version"[[:space:]]*:[[:space:]]*"/, "", line)
+      sub(/".*$/, "", line)
+      found = (line == expected)
+      exit(found ? 0 : 1)
+    }
+    in_pin && /^[[:space:]]*\}/ { in_pin = 0 }
+    END { exit(found ? 0 : 1) }
+  ' "$resolved_file"
 }
 
 # CI sets VISOR_SWIFT_SYNTAX_VERSION to a release that has a prebuilt for its
@@ -26,27 +45,63 @@ pin_swift_syntax() {
   shift
 
   if [ -n "${VISOR_SWIFT_SYNTAX_VERSION:-}" ]; then
+    package_root=$repository_root
+    prev_arg=
+    for arg in "$@"; do
+      if [ "$prev_arg" = "--package-path" ]; then
+        package_root=$arg
+        break
+      fi
+      case "$arg" in
+        --package-path=*)
+          package_root=${arg#--package-path=}
+          break
+          ;;
+      esac
+      prev_arg=$arg
+    done
+
+    if swift_syntax_already_pinned "$package_root/Package.resolved" "$VISOR_SWIFT_SYNTAX_VERSION"; then
+      return 0
+    fi
+
     printf '\n==> %s\n' "$pin_description swift-syntax $VISOR_SWIFT_SYNTAX_VERSION pin"
     swift package "$@" resolve
     swift package "$@" resolve --version "$VISOR_SWIFT_SYNTAX_VERSION" swift-syntax
   fi
 }
 
+release_scratch_path_for() {
+  package_dir=$(CDPATH= cd -- "$1" && pwd)
+  printf '%s\n' "$package_dir/.build/release-scratch"
+}
+
 run_tests() {
   test_description=$1
   test_configuration=$2
-  shift 2
+  manifest_caching=$3
+  package_dir=$4
+  shift 4
 
   case "$test_configuration" in
     debug)
-      run_stage "$test_description debug tests" swift test --disable-build-manifest-caching "$@"
+      if [ "$manifest_caching" = "disable" ]; then
+        run_stage "$test_description debug tests" swift test --disable-build-manifest-caching "$@"
+      else
+        run_stage "$test_description debug tests" swift test "$@"
+      fi
       ;;
     release)
-      run_stage "$test_description release tests" swift test --disable-build-manifest-caching -c release "$@"
+      release_scratch=$(release_scratch_path_for "$package_dir")
+      if [ "$manifest_caching" = "disable" ]; then
+        run_stage "$test_description release tests" swift test --scratch-path "$release_scratch" --disable-build-manifest-caching -c release "$@"
+      else
+        run_stage "$test_description release tests" swift test --scratch-path "$release_scratch" -c release "$@"
+      fi
       ;;
     all)
-      run_tests "$test_description" debug "$@"
-      run_tests "$test_description" release "$@"
+      run_tests "$test_description" debug "$manifest_caching" "$package_dir" "$@"
+      run_tests "$test_description" release "$manifest_caching" "$package_dir" "$@"
       ;;
     *)
       printf 'unsupported test configuration: %s\n' "$test_configuration" >&2
@@ -57,6 +112,7 @@ run_tests() {
 }
 
 run_style_check() {
+  pin_swift_syntax "Root"
   run_stage "Airbnb Swift style" \
     swift package --allow-writing-to-package-directory format \
       --lint \
@@ -84,16 +140,16 @@ run_style_check() {
 run_root_tests() {
   test_configuration=$1
 
-  pin_swift_syntax "Root"
-
-  case "$test_configuration" in
-    release|all) run_style_check ;;
-  esac
-
-  run_tests "Root" "$test_configuration"
+  if [ "$test_configuration" = "release" ]; then
+    pin_swift_syntax "Root" --scratch-path "$(release_scratch_path_for "$repository_root")"
+  else
+    pin_swift_syntax "Root"
+  fi
+  run_tests "Root" "$test_configuration" cached "$repository_root"
 }
 
 run_api_contracts() {
+  pin_swift_syntax "Root"
   pin_swift_syntax "Gateway" --package-path Tests/Fixtures/V11RootGatewayExternalProof
   run_stage "Root VISOR lint command" swift package visor-lint --idioms
   run_stage "Downstream VISOR lint command" \
@@ -157,10 +213,10 @@ EOF
 }
 
 run_documentation() {
-  documentation_workspace=$(mktemp -d /tmp/visor-docc-validation.XXXXXX)
-  module_cache="$documentation_workspace/module-cache"
+  docc_scratch_path=${VISOR_DOCC_SCRATCH_PATH:-"$repository_root/.build/docc"}
 
   if [ "$#" -eq 0 ]; then
+    documentation_workspace=$(mktemp -d /tmp/visor-docc-validation.XXXXXX)
     documentation_output="$documentation_workspace/archive"
   else
     case "$1" in
@@ -174,7 +230,7 @@ run_documentation() {
     esac
   fi
 
-  mkdir -p "$documentation_output" "$module_cache"
+  mkdir -p "$documentation_output" "$docc_scratch_path"
   documentation_output=$(CDPATH= cd -- "$documentation_output" && pwd)
 
   case "$documentation_output" in
@@ -186,12 +242,12 @@ run_documentation() {
       ;;
   esac
 
-  pin_swift_syntax "Root"
+  pin_swift_syntax "Root DocC" --scratch-path "$docc_scratch_path"
 
   printf '\n==> %s\n' "Combined public-product DocC archive"
-  CLANG_MODULE_CACHE_PATH="$module_cache" \
-  SWIFTPM_MODULECACHE_OVERRIDE="$module_cache" \
-  swift package --allow-writing-to-directory "$documentation_output" \
+  swift package \
+    --scratch-path "$docc_scratch_path" \
+    --allow-writing-to-directory "$documentation_output" \
     generate-documentation \
     --target VISORObservation \
     --target VISOR \
@@ -209,6 +265,7 @@ run_documentation() {
 }
 
 run_complete_validation() {
+  run_style_check
   run_root_tests all
 
   for proof_package in \
@@ -217,7 +274,7 @@ run_complete_validation() {
     Tests/Fixtures/V11RootTestDoublesExternalProof
   do
     pin_swift_syntax "$proof_package" --package-path "$proof_package"
-    run_tests "$proof_package" all --package-path "$proof_package"
+    run_tests "$proof_package" all disable "$proof_package" --package-path "$proof_package"
   done
 
   run_api_contracts
@@ -238,6 +295,13 @@ mode=$1
 shift
 
 case "$mode" in
+  style)
+    if [ "$#" -ne 0 ]; then
+      usage
+      exit 2
+    fi
+    run_style_check
+    ;;
   root)
     if [ "$#" -ne 1 ]; then
       usage
@@ -252,8 +316,14 @@ case "$mode" in
     fi
     configuration=$1
     proof_package=$2
-    pin_swift_syntax "$proof_package" --package-path "$proof_package"
-    run_tests "$proof_package" "$configuration" --package-path "$proof_package"
+    if [ "$configuration" = "release" ]; then
+      pin_swift_syntax "$proof_package" \
+        --package-path "$proof_package" \
+        --scratch-path "$(release_scratch_path_for "$proof_package")"
+    else
+      pin_swift_syntax "$proof_package" --package-path "$proof_package"
+    fi
+    run_tests "$proof_package" "$configuration" disable "$proof_package" --package-path "$proof_package"
     ;;
   api)
     if [ "$#" -ne 0 ]; then

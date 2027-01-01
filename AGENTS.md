@@ -32,7 +32,7 @@
 
 ## Validate
 
-Use focused `swift test` filters while iterating. `scripts/validate.sh` also supports targeted subcommands (`root <debug|release|all>`, `external <debug|release|all> <package-path>`, `api`, and `documentation`), and `root release|all` runs the Airbnb SwiftFormat/SwiftLint check. Before handoff, run:
+Use focused `swift test` filters while iterating. `scripts/validate.sh` also supports targeted subcommands (`style`, `root <debug|release|all>`, `external <debug|release|all> <package-path>`, `api`, and `documentation`). Before handoff, run:
 
 ```sh
 scripts/validate.sh
