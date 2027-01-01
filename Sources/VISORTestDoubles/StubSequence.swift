@@ -62,3 +62,11 @@ public nonisolated struct StubSequence<Value> {
   private var remainingValues: [Value]
 
 }
+
+// MARK: Sendable
+
+nonisolated extension StubSequence: Sendable where Value: Sendable { }
+
+// MARK: Equatable
+
+nonisolated extension StubSequence: Equatable where Value: Equatable { }

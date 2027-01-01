@@ -578,4 +578,68 @@ struct ManagedEffectTests {
     // Then
     #expect(!committed)
   }
+
+  @Test
+  func `Bounded serial receiver can chain a follow-up submission without hitting capacity`() async throws {
+    // Given
+    let queue = SerialEffectQueue(capacity: 1)
+    let target = EffectRecipient()
+    var followUp: EffectHandle<Int>?
+
+    // When
+    let first = queue.enqueue(for: target) {
+      1
+    } receive: { target, value in
+      target.values.append(value)
+      followUp = queue.enqueue(for: target) {
+        2
+      } receive: { target, next in
+        target.values.append(next)
+      }
+    }
+    _ = try await first.value()
+    let second = try #require(followUp)
+    let secondValue = try await second.value()
+
+    // Then
+    #expect(secondValue == 2)
+    #expect(target.values == [1, 2])
+  }
+
+  @Test
+  func `Bounded serial receiver preserves FIFO order behind already queued work`() async throws {
+    // Given
+    let queue = SerialEffectQueue(capacity: 2)
+    let target = EffectRecipient()
+    let gate = ControllableOperation<Int, Never>()
+    let firstInvocation = gate.prepare()
+    var chained: EffectHandle<Int>?
+
+    let first = queue.enqueue(for: target) {
+      await gate.run(firstInvocation)
+    } receive: { target, value in
+      target.values.append(value)
+      chained = queue.enqueue(for: target) {
+        3
+      } receive: { target, next in
+        target.values.append(next)
+      }
+    }
+    try await gate.waitUntilStarted()
+    let second = queue.enqueue(for: target) {
+      2
+    } receive: { target, value in
+      target.values.append(value)
+    }
+
+    // When
+    gate.resolve(firstInvocation, with: .success(1))
+    _ = try await first.value()
+    _ = try await second.value()
+    let third = try #require(chained)
+    _ = try await third.value()
+
+    // Then
+    #expect(target.values == [1, 2, 3])
+  }
 }

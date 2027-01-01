@@ -724,6 +724,57 @@ struct GenerateSpyMacroRuntimeTests {
     }
   }
 
+  @Test
+  func `Spy handles nested escaping and optional closures accurately`() {
+    let spy = SpyRuntimeNestedClosureService()
+    var invoked = false
+
+    spy.run { callback in callback() }
+    spy.schedule { invoked = true }
+    spy.register { callback in callback() }
+
+    #expect(spy.runCallCount == 1)
+    #expect(spy.scheduleCallCount == 1)
+    spy.scheduleReceivedCompletion??()
+    #expect(invoked)
+    #expect(spy.registerCallCount == 1)
+    #expect(spy.registerReceivedHandler != nil)
+  }
+
+  @Test
+  @MainActor
+  func `Spy compiles and records autoclosure and sending parameters on MainActor protocols`() {
+    let spy = SpyRuntimeAutoclosureAndSendingService()
+    var logged = [String]()
+    spy.logImplementation = { message in logged.append(message()) }
+    spy.acceptReturnValue = "done"
+
+    spy.log("hello")
+    spy.logDeferred("later")
+    let accepted = spy.accept("payload")
+
+    #expect(logged == ["hello"])
+    #expect(spy.logCallCount == 1)
+    #expect(spy.logDeferredCallCount == 1)
+    #expect(spy.logDeferredReceivedMessage?() == "later")
+    #expect(accepted == "done")
+    #expect(spy.acceptReceivedValue == "payload")
+  }
+
+  @Test
+  @MainActor
+  func `Rethrowing stubs honour actor isolation and typed Never throws`() async {
+    let mainStub = StubRuntimeMainActorRethrowingService()
+    #expect(mainStub.runMain { "main" } == "main")
+    #expect(mainStub.runNever { "never" } == "never")
+
+    let sendableStub = StubRuntimeNonisolatedRethrowingService()
+    let asyncMain = await sendableStub.runAsyncMain { "hopped" }
+    let isolated = await sendableStub.runIsolated { "isolated" }
+    #expect(asyncMain == "hopped")
+    #expect(isolated == "isolated")
+  }
+
 }
 
 nonisolated private func requireSendable(_: some Sendable) { }

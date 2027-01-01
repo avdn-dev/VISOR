@@ -139,12 +139,14 @@ struct TestDoubleGenerationPlan {
     analysis: ProtocolAnalysis,
     names: TestDoubleNamePlan,
     isSendable: Bool,
+    isolation: TestDoubleIsolation = .unannotated,
   ) {
     self.kind = kind
     self.protocolName = protocolName
     typeName = "\(kind.generatedTypePrefix)\(protocolName)"
     self.access = access
     self.isSendable = isSendable
+    self.isolation = isolation
     self.names = names
     protocolProperties = analysis.properties.map { property in
       Self.protocolProperty(
@@ -187,6 +189,7 @@ struct TestDoubleGenerationPlan {
   let typeName: String
   let access: String
   let isSendable: Bool
+  let isolation: TestDoubleIsolation
   let names: TestDoubleNamePlan
   let protocolProperties: [TestDoubleStoredPropertyPlan]
   let methods: [TestDoubleMethodGenerationPlan]
@@ -298,7 +301,7 @@ struct TestDoubleGenerationPlan {
         storageType: property.type,
         storageDefaultExpression: customDefault,
         ordinaryInitialiser: customDefault,
-        isObservationIgnored: isSendable && isFunctionType(property.type),
+        isObservationIgnored: isSendable && containsFunctionType(property.type),
         observationState: property.observationState,
         observationChannelName: observationChannelName,
       )
@@ -311,7 +314,7 @@ struct TestDoubleGenerationPlan {
         storageType: property.type,
         storageDefaultExpression: knownDefault,
         ordinaryInitialiser: knownDefault,
-        isObservationIgnored: isSendable && isFunctionType(property.type),
+        isObservationIgnored: isSendable && containsFunctionType(property.type),
         observationState: property.observationState,
         observationChannelName: observationChannelName,
       )
@@ -323,7 +326,7 @@ struct TestDoubleGenerationPlan {
       storageType: "\(property.type)?",
       storageDefaultExpression: "nil",
       ordinaryInitialiser: "nil",
-      isObservationIgnored: isSendable && isFunctionType(property.type),
+      isObservationIgnored: isSendable && containsFunctionType(property.type),
       observationState: property.observationState,
       observationChannelName: observationChannelName,
     )
@@ -354,7 +357,7 @@ struct TestDoubleGenerationPlan {
         )
       }
 
-      let returnType = isSendable ? storageValueType(from: rawReturnType) : rawReturnType
+      let returnType = storageValueType(from: rawReturnType)
       let resultType = "Result<\(returnType), \(failureType)>"
       if let initialValue = returnDefaultValue(for: method) {
         return TestDoubleStoredPropertyPlan(
@@ -377,7 +380,7 @@ struct TestDoubleGenerationPlan {
     }
 
     guard let rawReturnType = method.returnType else { return nil }
-    let returnType = isSendable ? storageValueType(from: rawReturnType) : rawReturnType
+    let returnType = storageValueType(from: rawReturnType)
     if let initialValue = returnDefaultValue(for: method) {
       return TestDoubleStoredPropertyPlan(
         name: name,
@@ -385,7 +388,7 @@ struct TestDoubleGenerationPlan {
         storageType: returnType,
         storageDefaultExpression: initialValue,
         ordinaryInitialiser: initialValue,
-        isObservationIgnored: isSendable && isFunctionType(returnType),
+        isObservationIgnored: isSendable && containsFunctionType(returnType),
       )
     }
     return TestDoubleStoredPropertyPlan(
@@ -394,7 +397,7 @@ struct TestDoubleGenerationPlan {
       storageType: "\(returnType)?",
       storageDefaultExpression: "nil",
       ordinaryInitialiser: nil,
-      isObservationIgnored: isSendable && isFunctionType(returnType),
+      isObservationIgnored: isSendable && containsFunctionType(returnType),
     )
   }
 
@@ -404,7 +407,7 @@ struct TestDoubleGenerationPlan {
     isSendable: Bool,
   ) -> [TestDoubleStoredPropertyPlan] {
     guard !parameters.isEmpty else { return [] }
-    let containsFunction = parameters.contains { isFunctionType($0.storageType) }
+    let containsFunction = parameters.contains { containsFunctionType($0.storageType) }
 
     if parameters.count == 1, let parameter = parameters.first {
       let type = parameter.storageType
@@ -597,13 +600,15 @@ func implementationClosureType(
 }
 
 func generateImplementationBodyLines(
-  for plan: TestDoubleMethodGenerationPlan
+  for plan: TestDoubleMethodGenerationPlan,
+  isolation: TestDoubleIsolation = .unannotated,
 ) -> [String] {
   guard let implementationName = plan.implementationProperty?.name else {
     return generateFallbackBodyLines(
       method: plan.method,
       returnStorageName: plan.returnProperty?.name,
       style: .explicitReturn,
+      isolation: isolation,
     )
   }
 
@@ -630,6 +635,7 @@ func generateImplementationBodyLines(
     method: method,
     returnStorageName: plan.returnProperty?.name,
     style: .explicitReturn,
+    isolation: isolation,
   ))
   return lines
 }

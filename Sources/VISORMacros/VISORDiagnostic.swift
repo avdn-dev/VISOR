@@ -18,6 +18,7 @@ enum VISORDiagnostic: DiagnosticMessage {
   case viewModelRequiresStableState
   case viewModelRequiresInitialisation
   case viewModelRequiresVisibleState
+  case viewModelRequiresPackageVisibleState
   case invalidSourceBoundDeclaration
   case invalidSourceBoundPlacement
   case invalidSourceReactionDeclaration
@@ -80,6 +81,9 @@ enum VISORDiagnostic: DiagnosticMessage {
     case .viewModelRequiresVisibleState:
       "a public @ViewModel requires public nested State and public let state"
 
+    case .viewModelRequiresPackageVisibleState:
+      "a package @ViewModel requires package or public nested State and package or public let state"
+
     case .invalidSourceBoundDeclaration:
       "@Bound requires one ordinary stored State property using " +
         "@Bound(source:) or @Bound(source:selecting:)"
@@ -122,6 +126,7 @@ enum VISORDiagnostic: DiagnosticMessage {
       case .viewModelRequiresStableState: "viewModelRequiresStableState"
       case .viewModelRequiresInitialisation: "viewModelRequiresInitialisation"
       case .viewModelRequiresVisibleState: "viewModelRequiresVisibleState"
+      case .viewModelRequiresPackageVisibleState: "viewModelRequiresPackageVisibleState"
       case .invalidSourceBoundDeclaration: "invalidSourceBoundDeclaration"
       case .invalidSourceBoundPlacement: "invalidSourceBoundPlacement"
       case .invalidSourceReactionDeclaration: "invalidSourceReactionDeclaration"

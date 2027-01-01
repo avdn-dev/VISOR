@@ -24,11 +24,12 @@ final class _EffectJob<Output: Sendable>: _AnyEffectJob {
     operation: @escaping @MainActor @Sendable (EffectContext) async throws -> Output,
     receive: (@MainActor @Sendable (Result<Output, any Error>) -> Void)?,
     receivesFailures: Bool,
+    willFinish: @escaping @MainActor @Sendable (UUID) -> Void,
     didFinish: @escaping @MainActor @Sendable (UUID) -> Void,
   ) {
-    self.operation = operation
-    self.receive = receive
+    lifecycle = .pending(operation: operation, receive: receive, waiters: [])
     self.receivesFailures = receivesFailures
+    self.willFinish = willFinish
     self.didFinish = didFinish
     cancellation.onCancel { [weak self] in
       Task { @MainActor [weak self] in
@@ -44,8 +45,8 @@ final class _EffectJob<Output: Sendable>: _AnyEffectJob {
 
   var result: EffectOutcome<Output> {
     get async {
-      if let outcome { return outcome }
-      return await withCheckedContinuation { waiters.append($0) }
+      if case .completed(let outcome) = lifecycle { return outcome }
+      return await withCheckedContinuation { appendWaiter($0) }
     }
   }
 
@@ -54,13 +55,12 @@ final class _EffectJob<Output: Sendable>: _AnyEffectJob {
   }
 
   func start() {
-    guard !hasStarted, outcome == nil, let operation else { return }
+    guard case .pending(let operation, let receive, let waiters) = lifecycle else { return }
     guard cancellation.isCurrent else {
       finish(.failure(CancellationError()))
       return
     }
-    hasStarted = true
-    self.operation = nil
+    lifecycle = .running(receive: receive, waiters: waiters)
     let context = EffectContext(cancellation: cancellation)
     let task = Task { @MainActor in
       let result: Result<Output, any Error>
@@ -86,27 +86,72 @@ final class _EffectJob<Output: Sendable>: _AnyEffectJob {
 
   // MARK: Private
 
+  private enum Lifecycle {
+    case pending(
+      operation: @MainActor @Sendable (EffectContext) async throws -> Output,
+      receive: (@MainActor @Sendable (Result<Output, any Error>) -> Void)?,
+      waiters: [CheckedContinuation<EffectOutcome<Output>, Never>],
+    )
+    case running(
+      receive: (@MainActor @Sendable (Result<Output, any Error>) -> Void)?,
+      waiters: [CheckedContinuation<EffectOutcome<Output>, Never>],
+    )
+    case finishing(
+      waiters: [CheckedContinuation<EffectOutcome<Output>, Never>]
+    )
+    case completed(EffectOutcome<Output>)
+  }
+
   private static var logger: Logger {
     Logger(subsystem: "VISOR", category: "Effects")
   }
 
-  private var operation: (@MainActor @Sendable (EffectContext) async throws -> Output)?
-  private var receive: (@MainActor @Sendable (Result<Output, any Error>) -> Void)?
+  private var lifecycle: Lifecycle
+  private let willFinish: @MainActor @Sendable (UUID) -> Void
   private let didFinish: @MainActor @Sendable (UUID) -> Void
   private let receivesFailures: Bool
-  private var outcome: EffectOutcome<Output>?
-  private var waiters = [CheckedContinuation<EffectOutcome<Output>, Never>]()
-  private var hasStarted = false
-  private var isFinishing = false
+
+  private func appendWaiter(_ continuation: CheckedContinuation<EffectOutcome<Output>, Never>) {
+    switch lifecycle {
+    case .pending(let operation, let receive, var waiters):
+      waiters.append(continuation)
+      lifecycle = .pending(operation: operation, receive: receive, waiters: waiters)
+
+    case .running(let receive, var waiters):
+      waiters.append(continuation)
+      lifecycle = .running(receive: receive, waiters: waiters)
+
+    case .finishing(var waiters):
+      waiters.append(continuation)
+      lifecycle = .finishing(waiters: waiters)
+
+    case .completed(let outcome):
+      continuation.resume(returning: outcome)
+    }
+  }
 
   private func finishIfPendingCancellation() {
-    guard !hasStarted, !cancellation.isCurrent else { return }
+    guard case .pending = lifecycle, !cancellation.isCurrent else { return }
     finish(.failure(CancellationError()))
   }
 
   private func finish(_ result: Result<Output, any Error>) {
-    guard outcome == nil, !isFinishing else { return }
-    isFinishing = true
+    let receive: (@MainActor @Sendable (Result<Output, any Error>) -> Void)?
+    let initialWaiters: [CheckedContinuation<EffectOutcome<Output>, Never>]
+    switch lifecycle {
+    case .pending(_, let pendingReceive, let waiters):
+      receive = pendingReceive
+      initialWaiters = waiters
+
+    case .running(let runningReceive, let waiters):
+      receive = runningReceive
+      initialWaiters = waiters
+
+    case .finishing, .completed:
+      return
+    }
+
+    lifecycle = .finishing(waiters: initialWaiters)
     let reason = cancellation.finish()
     let completed: EffectOutcome<Output> =
       switch reason {
@@ -120,6 +165,11 @@ final class _EffectJob<Output: Sendable>: _AnyEffectJob {
         case .failure(let error): .failure(error)
         }
       }
+
+    // Release capacity and cancellation tracking before synchronous delivery so
+    // bounded serial receivers can chain follow-up submissions, while keeping
+    // currentID reserved until delivery completes.
+    willFinish(id)
 
     // Cancellation is claimed before delivery. Replacement and delivery both
     // run on MainActor with no suspension between this check and the callback.
@@ -135,12 +185,15 @@ final class _EffectJob<Output: Sendable>: _AnyEffectJob {
     case .cancelled, .superseded:
       break
     }
-    operation = nil
-    receive = nil
-    outcome = completed
-    let continuations = waiters
-    waiters.removeAll()
-    for continuation in continuations { continuation.resume(returning: completed) }
+
+    let waiters: [CheckedContinuation<EffectOutcome<Output>, Never>] =
+      if case .finishing(let currentWaiters) = lifecycle {
+        currentWaiters
+      } else {
+        []
+      }
+    lifecycle = .completed(completed)
+    for continuation in waiters { continuation.resume(returning: completed) }
     didFinish(id)
   }
 }
@@ -180,9 +233,17 @@ final class _EffectRuntime {
     receivesFailures: Bool = true,
     receive: (@MainActor @Sendable (Result<Output, any Error>) -> Void)? = nil,
   ) -> EffectHandle<Output> {
-    let job = _EffectJob(operation: operation, receive: receive, receivesFailures: receivesFailures) { [weak self] id in
-      self?.finished(id)
-    }
+    let job = _EffectJob(
+      operation: operation,
+      receive: receive,
+      receivesFailures: receivesFailures,
+      willFinish: { [weak self] id in
+        self?.releaseSlot(id)
+      },
+      didFinish: { [weak self] id in
+        self?.finished(id)
+      },
+    )
     let handle = EffectHandle(job: job)
     if case .serial(let capacity) = policy, let capacity, jobs.count >= capacity {
       job.reject()
@@ -226,6 +287,14 @@ final class _EffectRuntime {
   private var cancellations = [UUID: _EffectCancellation]()
   private var currentID: UUID?
   private var pending = _EffectPendingQueue()
+
+  private func releaseSlot(_ id: UUID) {
+    jobs[id] = nil
+    cancellations[id] = nil
+    if case .serial = policy {
+      pending.remove(id)
+    }
+  }
 
   private func finished(_ id: UUID) {
     jobs[id] = nil

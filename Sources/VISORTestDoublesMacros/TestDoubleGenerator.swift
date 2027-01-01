@@ -65,7 +65,18 @@ struct TestDoubleGenerator {
     // Global-actor ownership already makes a conforming class safe to share.
     // Keep that ownership rather than introducing a nonisolated async witness.
     let isMainActor = protocolDecl.attributes.visorContains(named: "MainActor")
+    let isExplicitlyNonisolated = protocolDecl.modifiers.contains {
+      $0.name.text == "nonisolated"
+    }
     let usesSendableStorage = traits.isSendable && !isMainActor
+    let enclosingIsolation: TestDoubleIsolation =
+      if isMainActor {
+        .mainActor
+      } else if usesSendableStorage || isExplicitlyNonisolated {
+        .nonisolated
+      } else {
+        .unannotated
+      }
     let analysis = ProtocolAnalysis(protocolDecl)
     guard
       validateProtocolForTestDouble(
@@ -133,7 +144,13 @@ struct TestDoubleGenerator {
       analysis: analysis,
       isSendable: usesSendableStorage,
     )
-    if hasUnknownTypeDefaults(properties: analysis.properties, methods: analysis.methods) {
+    if
+      hasUnknownTypeDefaults(
+        properties: analysis.properties,
+        methods: analysis.methods,
+        isolation: enclosingIsolation,
+      )
+    {
       context.diagnose(Diagnostic(
         node: Syntax(protocolDecl),
         message: TestDoubleDiagnostic.unknownTypeDefaults(macroName: kind.macroName),
@@ -152,6 +169,7 @@ struct TestDoubleGenerator {
       analysis: analysis,
       names: namePlan,
       isSendable: usesSendableStorage,
+      isolation: enclosingIsolation,
     )
     var members = usesSendableStorage
       ? SendableTestDoubleRenderer().render(plan)
@@ -213,6 +231,7 @@ private struct OrdinaryTestDoubleRenderer {
         method: methodPlan.method,
         returnStorageName: methodPlan.returnProperty?.name,
         style: .expression,
+        isolation: plan.isolation,
       )
       if bodyLines.isEmpty {
         members.append("  \(signature) { }")
@@ -247,7 +266,10 @@ private struct OrdinaryTestDoubleRenderer {
         methodPlan,
         callLogName: plan.callLogProperty?.name ?? "calls",
       )
-      bodyLines.append(contentsOf: generateImplementationBodyLines(for: methodPlan))
+      bodyLines.append(contentsOf: generateImplementationBodyLines(
+        for: methodPlan,
+        isolation: plan.isolation,
+      ))
       members.append("  \(signature) {")
       members.append(contentsOf: bodyLines)
       members.append("  }")

@@ -194,3 +194,41 @@ protocol RuntimeTypedThrowingService {
   @DefaultReturn("default value")
   func fetchValue() async throws(RuntimeFetchError) -> String
 }
+
+// MARK: - RuntimeNestedClosureService
+
+@GenerateSpy
+protocol RuntimeNestedClosureService {
+  func run(_ work: (@escaping () -> Void) -> Void)
+  func schedule(_ completion: (() -> Void)?)
+  func register(_ handler: @escaping (@escaping () -> Void) -> Void)
+}
+
+// MARK: - RuntimeAutoclosureAndSendingService
+
+@GenerateSpy
+@MainActor
+protocol RuntimeAutoclosureAndSendingService {
+  func log(_ message: @autoclosure () -> String)
+  func logDeferred(_ message: @autoclosure @escaping () -> String)
+  func accept(_ value: sending String) -> sending String
+}
+
+// MARK: - RuntimeMainActorRethrowingService
+
+@GenerateStub
+@MainActor
+protocol RuntimeMainActorRethrowingService {
+  func runMain(_ body: @MainActor () throws -> String) rethrows -> String
+  // swiftformat:disable:next redundantTypedThrows
+  func runNever(_ body: () throws(Never) -> String) rethrows -> String
+}
+
+// MARK: - RuntimeNonisolatedRethrowingService
+
+@GenerateStub(.sendable)
+nonisolated protocol RuntimeNonisolatedRethrowingService: Sendable {
+  func runAsyncMain(_ body: @MainActor @Sendable () throws -> String) async rethrows -> String
+  func runSyncMain(_ body: @MainActor @Sendable () throws -> String) rethrows -> String
+  func runIsolated(_ body: @isolated(any) () throws -> String) async rethrows -> String
+}

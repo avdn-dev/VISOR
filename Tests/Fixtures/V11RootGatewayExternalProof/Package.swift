@@ -86,5 +86,13 @@ let package = Package(
       dependencies: ["RootObservationConsumer", visorObservation],
       packageAccess: false,
     ),
+    .target(
+      name: "PackageGatewayModels",
+      dependencies: [visor, visorObservation],
+    ),
+    .testTarget(
+      name: "PackageGatewayConsumerTests",
+      dependencies: ["PackageGatewayModels", visor, visorObservation],
+    ),
   ],
 )

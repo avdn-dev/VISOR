@@ -188,7 +188,11 @@ nonisolated final class _ObservationTeardownDeadlineCoordinator: Sendable {
 
   // MARK: Internal
 
-  typealias Outcome = _ObservationDeadlineRaceOutcome<Void>
+  enum Outcome: Sendable {
+    case joined
+    case deadline
+    case watchdogFailure(_ObservationSourceFailure)
+  }
 
   func registerWaiter(isCancelled: Bool) -> UUID {
     let id = UUID()
@@ -231,7 +235,7 @@ nonisolated final class _ObservationTeardownDeadlineCoordinator: Sendable {
 
   @discardableResult
   func resolveJoined() -> Bool {
-    resolve(.operation(.success(())), reportsDeadline: false).didWin
+    resolve(.joined, reportsDeadline: false).didWin
   }
 
   func resolveDeadline() -> (didWin: Bool, shouldReport: Bool) {
@@ -315,12 +319,12 @@ extension _ObservationSession {
     // The factory has synchronously captured the production clock's absolute
     // deadline before any control-plane preparation. The isolation-neutral
     // watchdog may therefore publish expiry while MainActor is occupied.
-    let watchdog = Task { @concurrent in
+    let watchdog = Task { @concurrent [weak self] in
       do {
         try await armedWatchdog()
         guard race.resolve(.deadline) else { return }
         didResolveDeadline(phase)
-        await self.deadlineDidFire(phase: phase)
+        await self?.deadlineDidFire(phase: phase)
       } catch is CancellationError where Task.isCancelled {
         // The operation or its caller cancelled this losing watchdog.
       } catch {
@@ -329,7 +333,7 @@ extension _ObservationSession {
         )
         guard race.resolve(.watchdogFailure(failure)) else { return }
         didResolveDeadline(phase)
-        await self.controlPlaneFailed(failure)
+        await self?.controlPlaneFailed(failure)
       }
     }
 
@@ -350,6 +354,8 @@ extension _ObservationSession {
       preparation = .failure(.failed(String(describing: error)))
     }
 
+    let operationID: UUID?
+    let operationTask: Task<Void, Never>?
     switch preparation {
     case .failure(let failure):
       // Synchronous preparation participates in the same occurrence-order
@@ -358,52 +364,64 @@ extension _ObservationSession {
       if race.resolve(.operation(.failure(failure))) {
         controlPlaneFailed(failure)
       }
+      operationID = nil
+      operationTask = nil
 
     case .cancelled:
       race.resolve(.operation(.cancelled))
+      operationID = nil
+      operationTask = nil
 
-    case .success:
-      break
-    }
-
-    let operationID = UUID()
-    let operationTask = Task { @MainActor in
-      guard case .success(let prepared) = preparation else { return }
-      let completion: _ObservationControlCompletion<Value>
-      do {
-        completion = .success(try await operation(prepared))
-      } catch is CancellationError {
-        completion = .cancelled
-      } catch let failure as _ObservationSourceFailure {
-        completion = .failure(failure)
-      } catch {
-        completion = .failure(.failed(String(describing: error)))
+    case .success(let prepared):
+      if race.resolvedValue == nil {
+        let taskID = UUID()
+        let task = Task { @MainActor in
+          let completion: _ObservationControlCompletion<Value>
+          do {
+            completion = .success(try await operation(prepared))
+          } catch is CancellationError {
+            completion = .cancelled
+          } catch let failure as _ObservationSourceFailure {
+            completion = .failure(failure)
+          } catch {
+            completion = .failure(.failed(String(describing: error)))
+          }
+          if case .failure(let failure) = completion {
+            // The race itself defines occurrence order against an off-actor
+            // watchdog. A losing operation must not replace an expiry that became
+            // due while MainActor was unavailable.
+            guard race.resolve(.operation(completion)) else { return }
+            self.controlPlaneFailed(failure)
+            return
+          }
+          race.resolve(.operation(completion))
+        }
+        installControlTask(task, id: taskID)
+        operationID = taskID
+        operationTask = task
+      } else {
+        operationID = nil
+        operationTask = nil
       }
-      if case .failure(let failure) = completion {
-        // The race itself defines occurrence order against an off-actor
-        // watchdog. A losing operation must not replace an expiry that became
-        // due while MainActor was unavailable.
-        guard race.resolve(.operation(completion)) else { return }
-        self.controlPlaneFailed(failure)
-        return
-      }
-      race.resolve(.operation(completion))
     }
-    installControlTask(operationTask, id: operationID)
 
     let outcome = await withTaskCancellationHandler {
       await race.wait()
     } onCancel: {
       guard race.resolve(.callerCancellation) else { return }
-      operationTask.cancel()
+      operationTask?.cancel()
       watchdog.cancel()
     }
 
     switch outcome {
     case .operation(let completion):
       watchdog.cancel()
-      await operationTask.value
-      clearControlTask(id: operationID)
+      if let operationTask {
+        await operationTask.value
+      }
+      if let operationID {
+        clearControlTask(id: operationID)
+      }
       switch completion {
       case .cancelled:
         if let failure {
@@ -422,7 +440,7 @@ extension _ObservationSession {
       }
 
     case .callerCancellation:
-      operationTask.cancel()
+      operationTask?.cancel()
       watchdog.cancel()
       beginTeardownForDeadlineSupport()
       if let failure {
@@ -431,20 +449,23 @@ extension _ObservationSession {
       return .cancelled
 
     case .deadline:
-      operationTask.cancel()
+      operationTask?.cancel()
       await watchdog.value
       return .failure(
         failure ?? deadlineFailure(for: phase)
       )
 
     case .watchdogFailure(let watchdogFailure):
-      operationTask.cancel()
+      operationTask?.cancel()
       await watchdog.value
       return .failure(failure ?? watchdogFailure)
     }
   }
 
   func awaitTeardownWithinDeadline() async -> Bool {
+    if _visorIsStopped { return true }
+    guard !hasExceededTeardownDeadline else { return false }
+
     let coordinator: _ObservationTeardownDeadlineCoordinator
     let shouldStartWatchdog: Bool
     if let activeCoordinator = teardownDeadlineCoordinator {
@@ -499,7 +520,7 @@ extension _ObservationSession {
     let outcome = await coordinator.wait(for: waiterID)
 
     switch outcome {
-    case .operation:
+    case .joined:
       finishTeardownDeadlineWait(coordinator)
       return true
 
@@ -510,9 +531,6 @@ extension _ObservationSession {
       finishTeardownDeadlineWait(coordinator)
       markTeardownDeadlineWaitEnded()
       return false
-
-    case .callerCancellation:
-      preconditionFailure("Teardown races do not resolve as caller cancellation")
     }
   }
 }

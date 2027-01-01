@@ -139,6 +139,7 @@ struct SendableTestDoubleRenderer {
         method: methodPlan.method,
         returnStorageName: methodPlan.returnProperty?.name,
         style: .explicitReturn,
+        isolation: plan.isolation,
       ))
       members.append("  }")
     }
@@ -159,7 +160,10 @@ struct SendableTestDoubleRenderer {
         callLogName: plan.callLogProperty?.name ?? "calls",
         storageName: plan.storageName,
       ))
-      members.append(contentsOf: generateImplementationBodyLines(for: methodPlan))
+      members.append(contentsOf: generateImplementationBodyLines(
+        for: methodPlan,
+        isolation: plan.isolation,
+      ))
       members.append("  }")
     }
 

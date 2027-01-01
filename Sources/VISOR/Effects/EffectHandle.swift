@@ -112,32 +112,43 @@ final class _EffectCancellation: Sendable {
   // MARK: Internal
 
   var isCurrent: Bool {
-    storage.withLock { $0.reason == nil && !$0.isFinished }
+    storage.withLock { state in
+      if case .active = state { return true }
+      return false
+    }
   }
 
   func install(task: Task<Void, Never>) {
     let shouldCancel = storage.withLock { state in
-      guard !state.isFinished else { return true }
-      state.task = task
-      return state.reason != nil
+      guard case .active(_, let onCancel) = state else { return true }
+      state = .active(task: task, onCancel: onCancel)
+      return false
     }
     if shouldCancel { task.cancel() }
   }
 
   func onCancel(_ action: @escaping @Sendable () -> Void) {
     let shouldRun = storage.withLock { state in
-      guard !state.isFinished else { return false }
-      state.onCancel = action
-      return state.reason != nil
+      switch state {
+      case .active(let task, _):
+        state = .active(task: task, onCancel: action)
+        return false
+
+      case .cancelled:
+        return true
+
+      case .finished:
+        return false
+      }
     }
     if shouldRun { action() }
   }
 
   func cancel(_ reason: _EffectCancellationReason) {
     let callbacks = storage.withLock { state -> (Task<Void, Never>?, (@Sendable () -> Void)?) in
-      guard !state.isFinished, state.reason == nil else { return (nil, nil) }
-      state.reason = reason
-      return (state.task, state.onCancel)
+      guard case .active(let task, let onCancel) = state else { return (nil, nil) }
+      state = .cancelled(reason)
+      return (task, onCancel)
     }
     callbacks.0?.cancel()
     callbacks.1?()
@@ -145,21 +156,28 @@ final class _EffectCancellation: Sendable {
 
   func finish() -> _EffectCancellationReason? {
     storage.withLock { state in
-      state.isFinished = true
-      state.task = nil
-      state.onCancel = nil
-      return state.reason
+      switch state {
+      case .active:
+        state = .finished(nil)
+        return nil
+
+      case .cancelled(let reason):
+        state = .finished(reason)
+        return reason
+
+      case .finished(let reason):
+        return reason
+      }
     }
   }
 
   // MARK: Private
 
-  private struct State: Sendable {
-    var reason: _EffectCancellationReason?
-    var task: Task<Void, Never>?
-    var onCancel: (@Sendable () -> Void)?
-    var isFinished = false
+  private enum State: Sendable {
+    case active(task: Task<Void, Never>?, onCancel: (@Sendable () -> Void)?)
+    case cancelled(_EffectCancellationReason)
+    case finished(_EffectCancellationReason?)
   }
 
-  private let storage = OSAllocatedUnfairLock(initialState: State())
+  private let storage = OSAllocatedUnfairLock(initialState: State.active(task: nil, onCancel: nil))
 }

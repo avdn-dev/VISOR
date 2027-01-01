@@ -85,6 +85,23 @@ struct StubSequenceTests {
     #expect(message.contains("Int"))
     #expect(message.contains("next()"))
   }
+
+  @Test
+  func `Conforms to Sendable and Equatable when its value type does`() async {
+    var first = StubSequence([1, 2, 3])
+    let second = StubSequence([1, 2, 3])
+    #expect(first == second)
+
+    let crossed = await Task.detached {
+      var copy = second
+      return copy.next()
+    }.value
+    #expect(crossed == 1)
+
+    _ = first.next()
+    #expect(first != second)
+    #expect(first == StubSequence([2, 3]))
+  }
 }
 
 private nonisolated func consumeFromNonisolatedContext() -> [Int] {

@@ -308,7 +308,7 @@ struct ViewModelV11MacroTests {
       @Observable
       @ViewModel
       package final class DependencyViewModel {
-        final class State {}
+        package final class State {}
         private var cachedValue = ""
         private var task: Task<Void, Never>?
         private let defaultedValue = "default"
@@ -324,7 +324,7 @@ struct ViewModelV11MacroTests {
         @Observable
         package final class DependencyViewModel {
           @MainActor @VISOR._ViewModelState
-          final class State {}
+          package final class State {}
           private var cachedValue = ""
           private var task: Task<Void, Never>?
           private let defaultedValue = "default"
@@ -334,15 +334,15 @@ struct ViewModelV11MacroTests {
           private let openURL: @MainActor @Sendable (URL) -> Bool
           private let onDismiss: (() -> Void)
 
-            typealias Factory = ViewModelFactory<DependencyViewModel>
+            package typealias Factory = ViewModelFactory<DependencyViewModel>
 
-            typealias ActionSender = ViewModelActionSender<DependencyViewModel>
+            package typealias ActionSender = ViewModelActionSender<DependencyViewModel>
 
-            let _visorObservationOwnership = VISOR._ViewModelObservationOwnership()
+            package let _visorObservationOwnership = VISOR._ViewModelObservationOwnership()
 
-            let state: State
+            package let state: State
 
-            init(router: Router<AppScene>, service: any Service, onAppear: @escaping () -> Void, openURL: @escaping @MainActor @Sendable (URL) -> Bool, onDismiss: @escaping (() -> Void)) {
+            package init(router: Router<AppScene>, service: any Service, onAppear: @escaping () -> Void, openURL: @escaping @MainActor @Sendable (URL) -> Bool, onDismiss: @escaping (() -> Void)) {
               self.router = router
               self.service = service
               self.onAppear = onAppear
@@ -352,18 +352,18 @@ struct ViewModelV11MacroTests {
             }
 
             @MainActor
-            struct _VISORBindingSelectors {
+            package struct _VISORBindingSelectors {
 
-              init() {
+              package init() {
               }
             }
 
-            static let _visorBindingSelectors = _VISORBindingSelectors()
+            package static let _visorBindingSelectors = _VISORBindingSelectors()
 
             @ObservationIgnored
             private lazy var _visorBindings = VISOR.ViewModelBindings(self)
 
-            var bindings: VISOR.ViewModelBindings<DependencyViewModel> {
+            package var bindings: VISOR.ViewModelBindings<DependencyViewModel> {
                 _visorBindings
             }
 
@@ -1512,6 +1512,165 @@ struct ViewModelV11MacroTests {
         DiagnosticSpec(
           id: MessageID(domain: "VISOR", id: "viewModelRequiresVisibleState"),
           message: "a public @ViewModel requires public nested State and public let state",
+          line: 1,
+          column: 1,
+          severity: .error,
+        )
+      ],
+      macros: viewModelV11Macros,
+    )
+  }
+
+  @Test
+  func `Synthesised initialiser adds outer escaping to closures taking escaping parameters`() {
+    assertMacroExpansionSwiftTesting(
+      """
+      @MainActor
+      @Observable
+      @ViewModel
+      final class CallbackViewModel {
+        final class State {
+          var count = 0
+        }
+
+        let register: (@escaping () -> Void) -> Void
+      }
+      """,
+      expandedSource: """
+        @MainActor
+        @Observable
+        final class CallbackViewModel {
+          @MainActor @VISOR._ViewModelState
+          final class State {
+            var count = 0
+          }
+
+          let register: (@escaping () -> Void) -> Void
+
+            typealias Factory = ViewModelFactory<CallbackViewModel>
+
+            typealias ActionSender = ViewModelActionSender<CallbackViewModel>
+
+            let _visorObservationOwnership = VISOR._ViewModelObservationOwnership()
+
+            let state: State
+
+            init(register: @escaping (@escaping () -> Void) -> Void) {
+              self.register = register
+              self.state = State()
+            }
+
+            @MainActor
+            struct _VISORBindingSelectors {
+
+              init() {
+              }
+            }
+
+            static let _visorBindingSelectors = _VISORBindingSelectors()
+
+            @ObservationIgnored
+            private lazy var _visorBindings = VISOR.ViewModelBindings(self)
+
+            var bindings: VISOR.ViewModelBindings<CallbackViewModel> {
+                _visorBindings
+            }
+
+            deinit {
+            }
+        }
+
+        extension CallbackViewModel: @MainActor ViewModel {
+        }
+        """,
+      macros: viewModelV11Macros,
+    )
+  }
+
+  @Test
+  func `Package ViewModel synthesises package visibility and rejects internal State`() {
+    assertMacroExpansionSwiftTesting(
+      """
+      @MainActor
+      @Observable
+      @ViewModel
+      package final class PackageViewModel {
+        package final class State {
+          package private(set) var count = 0
+        }
+      }
+      """,
+      expandedSource: """
+        @MainActor
+        @Observable
+        package final class PackageViewModel {
+          @MainActor @VISOR._ViewModelState
+          package final class State {
+            package private(set) var count = 0
+          }
+
+            package typealias Factory = ViewModelFactory<PackageViewModel>
+
+            package typealias ActionSender = ViewModelActionSender<PackageViewModel>
+
+            package let _visorObservationOwnership = VISOR._ViewModelObservationOwnership()
+
+            package let state: State
+
+            package init() {
+              self.state = State()
+            }
+
+            @MainActor
+            package struct _VISORBindingSelectors {
+
+              package init() {
+              }
+            }
+
+            package static let _visorBindingSelectors = _VISORBindingSelectors()
+
+            @ObservationIgnored
+            private lazy var _visorBindings = VISOR.ViewModelBindings(self)
+
+            package var bindings: VISOR.ViewModelBindings<PackageViewModel> {
+                _visorBindings
+            }
+
+            deinit {
+            }
+        }
+
+        extension PackageViewModel: @MainActor ViewModel {
+        }
+        """,
+      macros: viewModelV11Macros,
+    )
+
+    assertMacroExpansionSwiftTesting(
+      """
+      @MainActor
+      @Observable
+      @ViewModel
+      package final class InternalStatePackageViewModel {
+        final class State {
+          var count = 0
+        }
+      }
+      """,
+      expandedSource: """
+        @MainActor
+        @Observable
+        package final class InternalStatePackageViewModel {
+          final class State {
+            var count = 0
+          }
+        }
+        """,
+      diagnostics: [
+        DiagnosticSpec(
+          id: MessageID(domain: "VISOR", id: "viewModelRequiresPackageVisibleState"),
+          message: "a package @ViewModel requires package or public nested State and package or public let state",
           line: 1,
           column: 1,
           severity: .error,

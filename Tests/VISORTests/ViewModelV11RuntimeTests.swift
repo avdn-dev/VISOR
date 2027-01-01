@@ -103,6 +103,38 @@ public final class SourceRecipeViewModel {
 
 }
 
+// MARK: - PackageRecipeViewModel
+
+@MainActor
+@Observable
+@ViewModel
+package final class PackageRecipeViewModel {
+  package final class State {
+    @Bound(
+      source: \PackageRecipeViewModel.service.source,
+      selecting: \RecipeSnapshot.count,
+    )
+    package var count = 0
+    package var note = ""
+  }
+
+  package enum Action {
+    @StateBinding(\State.note)
+    case setNote(String)
+  }
+
+  package let service: RecipeService
+
+  @discardableResult
+  package func handle(_ action: Action) -> ActionCompletion {
+    switch action {
+    case .setNote(let note):
+      updateState(\.note, to: note)
+      return .completed
+    }
+  }
+}
+
 // MARK: - ViewModelV11RuntimeTests
 
 @Suite("V11 ViewModel runtime expansion")
@@ -127,5 +159,19 @@ struct ViewModelV11RuntimeTests {
 
     await session._visorStop()
     #expect(service.source._visorActiveSubscriptionCount == 0)
+  }
+
+  @Test
+  func `Package ViewModel synthesises package visibility and conforms cleanly`() async throws {
+    let service = RecipeService(RecipeSnapshot(count: 4, label: "pkg"))
+    let viewModel = PackageRecipeViewModel(service: service)
+    let session = _ObservationSession(recipes: viewModel._visorMakeObservationRecipes())
+    try await session._visorStart()
+
+    #expect(viewModel.state.count == 4)
+    viewModel.bindings.note.wrappedValue = "updated"
+    #expect(viewModel.state.note == "updated")
+
+    await session._visorStop()
   }
 }

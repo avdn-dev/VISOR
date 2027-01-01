@@ -814,11 +814,13 @@ package final class _ObservationSession {
       try validateActivePause(id: id)
       let result = try operation()
       try Task.checkCancellation()
-      try await resume(id: id, checkpoints: checkpoints)
+      try resume(id: id, checkpoints: checkpoints)
       return result
     } catch {
-      let primary = failure ?? (error as? _ObservationSourceFailure)
-      beginTeardown(failure: primary)
+      if let sourceFailure = failure ?? (error as? _ObservationSourceFailure) {
+        controlPlaneFailed(sourceFailure)
+      }
+      beginTeardown()
       _ = await awaitTeardownWithinDeadline()
       throw failure ?? error
     }
@@ -858,6 +860,7 @@ package final class _ObservationSession {
 
   let deadlinePolicy: _ObservationDeadlinePolicy
   var failure: _ObservationSourceFailure?
+  var hasExceededTeardownDeadline = false
   var teardownDeadlineCoordinator: _ObservationTeardownDeadlineCoordinator?
   var teardownDeadlineWatchdog: Task<Void, Never>?
 
@@ -945,7 +948,6 @@ package final class _ObservationSession {
   private var activeControlTaskID: UUID?
   private var teardownTask: Task<Void, Never>?
   private var stoppedCallbacks = [@MainActor @Sendable () -> Void]()
-  private var hasExceededTeardownDeadline = false
 
   private var isExecutingHandler: Bool {
     guard let invocation = _ObservationHandlerExecution.currentInvocation else {
@@ -1101,7 +1103,7 @@ package final class _ObservationSession {
   private func resume(
     id: UUID,
     checkpoints: [_AnyObservationCheckpoint],
-  ) async throws {
+  ) throws {
     guard case .paused(let currentID) = lifecycle, currentID == id else {
       if case .stopping = lifecycle {
         throw CancellationError()
@@ -1113,15 +1115,8 @@ package final class _ObservationSession {
         "A session pause can resume once in its generation"
       )
     }
-    do {
-      try _ObservationRuntime._visorResumeAll(after: checkpoints)
-      lifecycle = .ready
-    } catch {
-      let primary = failure ?? (error as? _ObservationSourceFailure)
-      beginTeardown(failure: primary)
-      _ = await awaitTeardownWithinDeadline()
-      throw failure ?? error
-    }
+    try _ObservationRuntime._visorResumeAll(after: checkpoints)
+    lifecycle = .ready
   }
 
   private func validateActivePause(id: UUID) throws {

@@ -261,7 +261,7 @@ The shape is intentional:
 - An `Action` enum is optional. Read-only ViewModels use the default `Never` action.
 - `handle(_:)` synchronously accepts an action and returns `ActionCompletion`. Controls discard it; callers that need completion use `await model.handle(.action).wait()`.
 
-For a public ViewModel, nested State must be public enough to satisfy the generated conformance. A synthesised `state` property and memberwise initialiser inherit that public access.
+For a `public` or `package` ViewModel, nested `State` (and any authored `let state` property) must be at least as visible as the ViewModel to satisfy the generated conformance. Synthesised members, including `state`, the memberwise initialiser, `Factory`, `ActionSender`, and `bindings`, inherit that visibility.
 
 ### Generated surface
 

@@ -71,7 +71,7 @@ private func viewModelInitialiserParameterType(
 ) -> String {
   let typeString = type.trimmedDescription
   guard type.isTopLevelViewModelFunctionType else { return typeString }
-  guard !typeString.contains("@escaping") else { return typeString }
+  guard !type.hasTopLevelEscapingAttribute else { return typeString }
   return "@escaping \(typeString)"
 }
 
@@ -87,6 +87,23 @@ extension TypeSyntax {
       let element = tupleType.elements.first
     {
       return element.type.isTopLevelViewModelFunctionType
+    }
+    return false
+  }
+
+  fileprivate var hasTopLevelEscapingAttribute: Bool {
+    if let attributedType = self.as(AttributedTypeSyntax.self) {
+      let hasEscaping = attributedType.attributes.contains { element in
+        element.as(AttributeSyntax.self)?.attributeName.trimmedDescription == "escaping"
+      }
+      return hasEscaping || attributedType.baseType.hasTopLevelEscapingAttribute
+    }
+    if
+      let tupleType = self.as(TupleTypeSyntax.self),
+      tupleType.elements.count == 1,
+      let element = tupleType.elements.first
+    {
+      return element.type.hasTopLevelEscapingAttribute
     }
     return false
   }
@@ -193,16 +210,34 @@ extension ClassDeclSyntax {
     }
   }
 
-  fileprivate var hasConformanceCompatiblePublicState: Bool {
+  fileprivate var generatedMemberAccessPrefix: String {
+    switch accessLevel(of: self) {
+    case "open", "public":
+      "public "
+    case "package":
+      "package "
+    default:
+      ""
+    }
+  }
+
+  fileprivate var hasConformanceCompatibleStateVisibility: Bool {
     let access = accessLevel(of: self)
-    guard access == "public" else { return true }
+    guard access == "public" || access == "package" else { return true }
     guard let state = nestedViewModelState else { return false }
     let stateAccess = accessLevel(of: state)
-    guard stateAccess == "public" else {
-      return false
-    }
+    let stateMatches =
+      if access == "public" {
+        stateAccess == "public"
+      } else {
+        stateAccess == "package" || stateAccess == "public"
+      }
+    guard stateMatches else { return false }
     if let stateProperty = stableViewModelStateProperty {
-      return stateProperty.modifiers.stateFieldAccessPrefix == "public "
+      let propertyPrefix = stateProperty.modifiers.stateFieldAccessPrefix
+      return access == "public"
+        ? propertyPrefix == "public "
+        : (propertyPrefix == "package " || propertyPrefix == "public ")
     }
     return viewModelSynthesisPlan(state: state)?.stateDeclaration != nil
   }
@@ -249,8 +284,7 @@ extension ClassDeclSyntax {
       stateInitialisation = nil
     }
 
-    let access = accessLevel(of: self)
-    let prefix = access == "public" ? "public " : ""
+    let prefix = generatedMemberAccessPrefix
     let stateDeclaration: DeclSyntax? = generatesState
       ? DeclSyntax(stringLiteral: "\(prefix)let state: State")
       : nil
@@ -636,7 +670,7 @@ public struct ViewModelMacro: MemberMacro, MemberAttributeMacro, ExtensionMacro 
       viewModel.hasExplicitMainActor,
       viewModel.attributes.visorContains(named: AttributeName.observable),
       viewModel.hasStableOrSynthesisedState(state: state),
-      viewModel.hasConformanceCompatiblePublicState,
+      viewModel.hasConformanceCompatibleStateVisibility,
       viewModel.conditionalDeinitialisers.isEmpty,
       state.conditionalDeinitialisers.isEmpty
     else {
@@ -697,7 +731,7 @@ public struct ViewModelMacro: MemberMacro, MemberAttributeMacro, ExtensionMacro 
       viewModel.conditionalDeinitialisers.isEmpty,
       state.conditionalDeinitialisers.isEmpty,
       viewModel.hasStableOrSynthesisedState(state: state),
-      viewModel.hasConformanceCompatiblePublicState
+      viewModel.hasConformanceCompatibleStateVisibility
     else {
       return []
     }
@@ -760,10 +794,13 @@ public struct ViewModelMacro: MemberMacro, MemberAttributeMacro, ExtensionMacro 
       return []
     }
 
-    guard viewModel.hasConformanceCompatiblePublicState else {
+    guard viewModel.hasConformanceCompatibleStateVisibility else {
+      let access = accessLevel(of: viewModel)
       context.diagnose(Diagnostic(
         node: Syntax(viewModel),
-        message: VISORDiagnostic.viewModelRequiresVisibleState,
+        message: access == "package"
+          ? VISORDiagnostic.viewModelRequiresPackageVisibleState
+          : VISORDiagnostic.viewModelRequiresVisibleState,
       ))
       return []
     }
@@ -797,8 +834,7 @@ public struct ViewModelMacro: MemberMacro, MemberAttributeMacro, ExtensionMacro 
 
     let groups = sourceObservationAnalysis.groups
 
-    let access = accessLevel(of: viewModel)
-    let prefix = access == "public" ? "public " : ""
+    let prefix = viewModel.generatedMemberAccessPrefix
     var members: [DeclSyntax] = [
       DeclSyntax(stringLiteral:
         "\(prefix)typealias Factory = ViewModelFactory<\(viewModel.name.text)>"),

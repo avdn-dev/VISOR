@@ -153,16 +153,28 @@ func methodSignatureReferencesGenericParameters(_ method: ProtocolMethodInfo) ->
   return method.parameters.contains { methodReferencesGenericParameters(method, in: $0.type) }
 }
 
+// MARK: - TestDoubleIsolation
+
+enum TestDoubleIsolation: Equatable, Sendable {
+  case mainActor
+  case nonisolated
+  case unannotated
+}
+
 // MARK: - Unknown Type Detection
 
 /// Returns `true` when any property or method return type has no known default and would
 /// produce an IUO property or an optional return-value variable.
-func hasUnknownTypeDefaults(properties: [ProtocolPropertyInfo], methods: [ProtocolMethodInfo]) -> Bool {
+func hasUnknownTypeDefaults(
+  properties: [ProtocolPropertyInfo],
+  methods: [ProtocolMethodInfo],
+  isolation: TestDoubleIsolation = .unannotated,
+) -> Bool {
   for prop in properties where prop.defaultValueExpression == nil {
     if defaultValue(for: prop.type) == nil { return true }
   }
   for method in methods where method.defaultReturnExpression == nil {
-    if method.canForwardRethrowingBodyResult { continue }
+    if method.canForwardRethrowingBodyResult(enclosingIsolation: isolation) { continue }
     if let rt = method.returnType, defaultValue(for: rt) == nil { return true }
   }
   return false
@@ -242,9 +254,10 @@ func generateFallbackBodyLines(
   method: ProtocolMethodInfo,
   returnStorageName: String?,
   style: MethodFallbackStyle,
+  isolation: TestDoubleIsolation = .unannotated,
 ) -> [String] {
   if method.isRethrowing {
-    if let forwardingCall = method.rethrowingBodyForwardingCall {
+    if let forwardingCall = method.rethrowingBodyForwardingCall(enclosingIsolation: isolation) {
       if method.returnType != nil {
         return ["    return \(forwardingCall)"]
       }
@@ -318,46 +331,38 @@ func supportsImplementationClosure(for method: ProtocolMethodInfo) -> Bool {
   !method.isRethrowing && !methodSignatureReferencesGenericParameters(method)
 }
 
-/// Strips the `@escaping` attribute from a function type string.
-/// Used when a parameter's type is placed inside a nested function type
-/// or enum associated value where `@escaping` is not valid.
+/// Strips top-level parameter-only function attributes (`@escaping`, `@autoclosure`) from a type string.
+/// Used when a parameter's type is placed inside a nested implementation closure
+/// where those parameter attributes are not valid or alter forwarding semantics.
 func stripEscaping(from typeString: String) -> String {
-  typeString
-    .split(separator: " ", omittingEmptySubsequences: true)
-    .filter { $0 != "@escaping" }
-    .joined(separator: " ")
+  stripTopLevelTypeModifiers(
+    from: typeString,
+    removingAttributes: ["escaping", "autoclosure"],
+    removingSpecifiers: [],
+  )
 }
 
-/// Strips the `inout` specifier from a type string.
+/// Strips the top-level `inout` specifier from a type string.
 /// Used for enum associated values and storage properties where `inout` is invalid.
 func stripInout(from typeString: String) -> String {
-  var result = typeString
-  if result.hasPrefix("inout ") {
-    result = String(result.dropFirst(6))
-  }
-  return result
+  stripTopLevelTypeModifiers(
+    from: typeString,
+    removingAttributes: [],
+    removingSpecifiers: ["inout"],
+  )
 }
 
 /// Returns a type spelling that can be used for stored values.
 ///
-/// Parameter ownership and isolation specifiers are valid on function parameters or results,
-/// but not on stored properties or enum associated values. Function-type attributes such as
-/// `@Sendable` remain part of the stored type.
+/// Parameter ownership, isolation, and parameter-only attributes are valid on function
+/// parameters or results, but not on stored properties or enum associated values.
+/// Function-type attributes such as `@Sendable` remain part of the stored type.
 func storageValueType(from typeString: String) -> String {
-  var result = stripEscaping(from: typeString).trimmingWhitespace
-  let leadingSpecifiers = ["inout", "sending", "borrowing", "consuming", "isolated"]
-
-  var removedSpecifier = true
-  while removedSpecifier {
-    removedSpecifier = false
-    for specifier in leadingSpecifiers where result.hasPrefix("\(specifier) ") {
-      result = String(result.dropFirst(specifier.count + 1)).trimmingWhitespace
-      removedSpecifier = true
-      break
-    }
-  }
-
-  return result
+  stripTopLevelTypeModifiers(
+    from: typeString,
+    removingAttributes: ["escaping", "autoclosure"],
+    removingSpecifiers: ["inout", "sending", "borrowing", "consuming", "isolated"],
+  )
 }
 
 // MARK: - StorageSnapshotStrategy
@@ -369,23 +374,38 @@ enum StorageSnapshotStrategy: Equatable, Sendable {
 }
 
 func storageSnapshotStrategy(for typeString: String) -> StorageSnapshotStrategy {
-  let trimmed = typeString.trimmingWhitespace
-  if ["sending", "consuming"].contains(where: { trimmed.hasPrefix("\($0) ") }) {
+  guard let parsed = parsedParameterType(from: typeString) else { return .none }
+  let specifiers = unwrapOuterTypeWrappers(parsed).specifiers
+  if specifiers.contains("sending") || specifiers.contains("consuming") {
     return .consume
   }
-  if ["borrowing", "isolated"].contains(where: { trimmed.hasPrefix("\($0) ") }) {
+  if specifiers.contains("borrowing") || specifiers.contains("isolated") {
     return .copy
   }
   return .none
 }
 
-/// Returns `true` when `typeString` represents a function type (contains `->`).
+/// Returns `true` when `typeString` is a top-level function type.
 func isFunctionType(_ typeString: String) -> Bool {
-  typeString.contains("->")
+  guard let parsed = parsedParameterType(from: typeString) else { return false }
+  return unwrapOuterTypeWrappers(parsed).base.is(FunctionTypeSyntax.self)
+}
+
+/// Returns `true` when `typeString` contains any function type at top level or nested.
+func containsFunctionType(_ typeString: String) -> Bool {
+  guard let parsed = parsedParameterType(from: typeString) else { return false }
+  let finder = FunctionTypeFinder(viewMode: .sourceAccurate)
+  finder.walk(parsed)
+  return finder.found
 }
 
 func isEscapingFunctionType(_ typeString: String) -> Bool {
-  isFunctionType(typeString) && typeString.contains("@escaping")
+  guard let parsed = parsedParameterType(from: typeString) else { return false }
+  let unwrapped = unwrapOuterTypeWrappers(parsed)
+  guard unwrapped.base.is(FunctionTypeSyntax.self) else { return false }
+  return unwrapped.attributes.contains {
+    $0.attributeName.trimmedDescription == "escaping"
+  }
 }
 
 func isNonEscapingFunctionType(_ typeString: String) -> Bool {
@@ -393,7 +413,7 @@ func isNonEscapingFunctionType(_ typeString: String) -> Bool {
 }
 
 func spyStorageType(for param: ParameterInfo, method: ProtocolMethodInfo) -> String? {
-  let strippedType = stripEscaping(from: stripInout(from: param.type))
+  let strippedType = storageValueType(from: param.type)
   guard !isNonEscapingFunctionType(param.type) else { return nil }
   return methodReferencesGenericParameters(method, in: strippedType) ? "Any" : strippedType
 }
@@ -420,55 +440,257 @@ func buildMethodSignature(_ method: ProtocolMethodInfo, access: String = "") -> 
 }
 
 extension ProtocolMethodInfo {
-  fileprivate var rethrowingBodyForwardingCall: String? {
+
+  // MARK: Fileprivate
+
+  fileprivate func rethrowingBodyForwardingCall(
+    enclosingIsolation: TestDoubleIsolation
+  ) -> String? {
     guard isRethrowing else { return nil }
 
+    let effectiveIsolation: TestDoubleIsolation = isConcurrent ? .nonisolated : enclosingIsolation
+
     for parameter in parameters {
-      let type = stripInvocationOnlyFunctionAttributes(from: parameter.type)
       guard
-        isZeroArgumentFunction(type),
-        canForwardFunctionReturnType(functionReturnType(in: type), for: returnType)
+        let parsed = parsedParameterType(from: parameter.type)
+      else {
+        continue
+      }
+      let unwrapped = unwrapOuterTypeWrappers(parsed)
+      guard
+        let function = unwrapped.base.as(FunctionTypeSyntax.self),
+        function.parameters.isEmpty,
+        !unwrapped.specifiers.contains("isolated"),
+        canForwardFunctionReturnType(
+          function.returnClause.type.trimmedDescription,
+          for: returnType,
+        )
       else {
         continue
       }
 
-      let tryPrefix = type.contains("throws") ? "try " : ""
-      let awaitPrefix = type.contains("async") ? "await " : ""
+      var needsAwait = function.effectSpecifiers?.asyncSpecifier != nil
+      var canForward = true
+
+      for attribute in unwrapped.attributes {
+        let attributeName = unqualifiedAttributeName(of: attribute)
+        if Self.nonIsolationFunctionAttributes.contains(attributeName) {
+          continue
+        }
+        if attributeName == "isolated" {
+          needsAwait = true
+        } else if attributeName == "MainActor" {
+          switch effectiveIsolation {
+          case .mainActor:
+            break
+          case .nonisolated:
+            needsAwait = true
+          case .unannotated:
+            canForward = false
+          }
+        } else {
+          switch effectiveIsolation {
+          case .mainActor, .nonisolated:
+            if isAsync {
+              needsAwait = true
+            } else {
+              canForward = false
+            }
+
+          case .unannotated:
+            canForward = false
+          }
+        }
+      }
+
+      guard canForward, !needsAwait || isAsync else { continue }
+
+      let needsTry: Bool =
+        if let throwsClause = function.effectSpecifiers?.throwsClause {
+          !isNeverTypeSpelling(throwsClause.type?.trimmedDescription)
+        } else {
+          false
+        }
+      let tryPrefix = needsTry ? "try " : ""
+      let awaitPrefix = needsAwait ? "await " : ""
       return "\(tryPrefix)\(awaitPrefix)\(parameter.internalName)()"
     }
 
     return nil
   }
 
-  fileprivate var canForwardRethrowingBodyResult: Bool {
-    rethrowingBodyForwardingCall != nil
+  fileprivate func canForwardRethrowingBodyResult(
+    enclosingIsolation: TestDoubleIsolation
+  ) -> Bool {
+    rethrowingBodyForwardingCall(enclosingIsolation: enclosingIsolation) != nil
   }
+
+  // MARK: Private
+
+  private static let nonIsolationFunctionAttributes: Set<String> = [
+    "escaping",
+    "Sendable",
+    "autoclosure",
+    "convention",
+    "concurrent",
+  ]
 }
 
-private func stripInvocationOnlyFunctionAttributes(from type: String) -> String {
-  type
-    .split(separator: " ", omittingEmptySubsequences: true)
-    .filter { $0 != "@escaping" && $0 != "@Sendable" }
-    .joined(separator: " ")
+private func unqualifiedAttributeName(of attribute: AttributeSyntax) -> String {
+  attribute.attributeName.trimmedDescription
+    .split(separator: ".")
+    .last
+    .map(String.init)
+    ?? ""
 }
 
-private func isZeroArgumentFunction(_ type: String) -> Bool {
-  guard let arrowRange = type.firstRange(of: "->") else { return false }
-  let leftSide = String(type[..<arrowRange.lowerBound]).trimmingWhitespace
-  return leftSide.hasPrefix("()")
+private func isNeverTypeSpelling(_ type: String?) -> Bool {
+  guard let trimmed = type?.trimmingWhitespace else { return false }
+  return trimmed == "Never" || trimmed == "Swift.Never"
 }
 
-private func functionReturnType(in type: String) -> String? {
-  guard let arrowRange = type.firstRange(of: "->") else { return nil }
-  return String(type[arrowRange.upperBound...]).trimmingWhitespace
+private func isVoidTypeSpelling(_ type: String) -> Bool {
+  let trimmed = type.trimmingWhitespace
+  return trimmed == "Void" || trimmed == "Swift.Void" || trimmed == "()"
+}
+
+private func parsedParameterType(from spelling: String) -> TypeSyntax? {
+  let trimmed = spelling.trimmingWhitespace
+  guard !trimmed.isEmpty else { return nil }
+  let source = Parser.parse(source: "func _VISORParameter(_ value: \(trimmed))")
+  guard
+    !source.hasError,
+    source.statements.count == 1,
+    let function = source.statements.first?.item.as(FunctionDeclSyntax.self),
+    function.signature.effectSpecifiers == nil,
+    function.signature.returnClause == nil,
+    function.signature.parameterClause.parameters.count == 1,
+    let parameter = function.signature.parameterClause.parameters.first,
+    parameter.ellipsis == nil,
+    parameter.defaultValue == nil
+  else {
+    return nil
+  }
+  return parameter.type
+}
+
+private func unwrapOuterTypeWrappers(_ type: TypeSyntax) -> (
+  attributes: [AttributeSyntax],
+  specifiers: [String],
+  base: TypeSyntax,
+) {
+  var attributes = [AttributeSyntax]()
+  var specifiers = [String]()
+  var current = type
+
+  while true {
+    if let attributed = current.as(AttributedTypeSyntax.self) {
+      for element in attributed.attributes {
+        if let attribute = element.as(AttributeSyntax.self) {
+          attributes.append(attribute)
+        }
+      }
+      for element in attributed.specifiers {
+        if let simple = element.as(SimpleTypeSpecifierSyntax.self) {
+          specifiers.append(simple.specifier.text)
+        }
+      }
+      current = attributed.baseType
+    } else if
+      let tuple = current.as(TupleTypeSyntax.self),
+      tuple.elements.count == 1,
+      let element = tuple.elements.first,
+      element.firstName == nil,
+      element.secondName == nil,
+      element.ellipsis == nil
+    {
+      current = element.type
+    } else {
+      break
+    }
+  }
+  return (attributes, specifiers, current)
+}
+
+private func stripTopLevelTypeModifiers(
+  from typeString: String,
+  removingAttributes removedAttributes: Set<String>,
+  removingSpecifiers removedSpecifiers: Set<String>,
+) -> String {
+  let trimmed = typeString.trimmingWhitespace
+  guard let parsed = parsedParameterType(from: trimmed) else { return trimmed }
+
+  var keptSpecifiers = [String]()
+  var keptAttributes = [String]()
+  var didRemoveModifier = false
+  var current = parsed
+
+  while true {
+    if let attributed = current.as(AttributedTypeSyntax.self) {
+      for element in attributed.specifiers {
+        if
+          let simple = element.as(SimpleTypeSpecifierSyntax.self),
+          removedSpecifiers.contains(simple.specifier.text)
+        {
+          didRemoveModifier = true
+          continue
+        }
+        keptSpecifiers.append(element.trimmedDescription)
+      }
+      for element in attributed.attributes {
+        if
+          let attribute = element.as(AttributeSyntax.self),
+          removedAttributes.contains(attribute.attributeName.trimmedDescription)
+        {
+          didRemoveModifier = true
+          continue
+        }
+        keptAttributes.append(element.trimmedDescription)
+      }
+      current = attributed.baseType
+    } else if
+      let tuple = current.as(TupleTypeSyntax.self),
+      tuple.elements.count == 1,
+      let element = tuple.elements.first,
+      element.firstName == nil,
+      element.secondName == nil,
+      element.ellipsis == nil
+    {
+      current = element.type
+    } else {
+      break
+    }
+  }
+
+  guard didRemoveModifier else { return trimmed }
+
+  let prefixParts = keptSpecifiers + keptAttributes
+  if prefixParts.isEmpty {
+    return current.trimmedDescription
+  }
+  return "\(prefixParts.joined(separator: " ")) \(current.trimmedDescription)"
 }
 
 private func canForwardFunctionReturnType(_ functionReturnType: String?, for methodReturnType: String?) -> Bool {
   guard let functionReturnType else { return false }
 
   if let methodReturnType {
-    return functionReturnType == methodReturnType
+    if isVoidTypeSpelling(methodReturnType) {
+      return isVoidTypeSpelling(functionReturnType)
+    }
+    return functionReturnType.trimmingWhitespace == methodReturnType.trimmingWhitespace
   }
 
-  return functionReturnType == "Void" || functionReturnType == "()"
+  return isVoidTypeSpelling(functionReturnType)
+}
+
+// MARK: - FunctionTypeFinder
+
+private final class FunctionTypeFinder: SyntaxVisitor {
+  var found = false
+
+  override func visit(_: FunctionTypeSyntax) -> SyntaxVisitorContinueKind {
+    found = true
+    return .skipChildren
+  }
 }

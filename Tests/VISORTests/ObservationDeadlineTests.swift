@@ -907,4 +907,116 @@ struct ObservationDeadlineTests {
     readinessGate.resolveAllInvocations(with: .success(()))
     try await stopped.wait()
   }
+
+  @Test
+  @MainActor
+  func `Failed pause resume awaits teardown at most once`() async throws {
+    let channel = ObservationChannel(0)
+    let sleeper = ManualSleeper()
+    let failures = DeadlineFailureLog()
+    let session = _ObservationSession(
+      lanes: [
+        _ObservationLane(source: channel.source, handlers: [])._visorErase()
+      ],
+      _visorOnFailure: failures.record,
+      _visorDeadlinePolicy: deadlinePolicy(sleeper),
+    )
+
+    try await session._visorStart()
+    let sleepsBeforePause = sleeper.sleepCount
+
+    do {
+      try await session._visorWithPause {
+        channel._visorTerminate(with: .failed("broken"))
+      }
+      Issue.record("Expected pause resume failure after channel termination")
+    } catch let failure as _ObservationSourceFailure {
+      #expect(failure == .failed("broken"))
+    } catch {
+      Issue.record("Expected typed observation failure, got \(error)")
+    }
+
+    #expect(session._visorIsStopped)
+    #expect(failures.failures == [.failed("broken")])
+    #expect(session._visorFailure == .failed("broken"))
+    // One fence watchdog plus at most one teardown watchdog (never duplicate teardown waits).
+    #expect(sleeper.sleepCount <= sleepsBeforePause + 2)
+    let sleepsAfterPause = sleeper.sleepCount
+    #expect(await session._visorStopWithinDeadline())
+    #expect(sleeper.sleepCount == sleepsAfterPause)
+  }
+
+  @Test
+  @MainActor
+  func `Caller-thrown pause operation error stops without reporting an observation failure`() async throws {
+    enum CallerError: Error, Equatable { case rejected }
+    let channel = ObservationChannel(0)
+    let sleeper = ManualSleeper()
+    let failures = DeadlineFailureLog()
+    let session = _ObservationSession(
+      lanes: [
+        _ObservationLane(source: channel.source, handlers: [])._visorErase()
+      ],
+      _visorOnFailure: failures.record,
+      _visorDeadlinePolicy: deadlinePolicy(sleeper),
+    )
+
+    try await session._visorStart()
+
+    await #expect(throws: CallerError.self) {
+      try await session._visorWithPause {
+        throw CallerError.rejected
+      }
+    }
+    #expect(session._visorIsStopped)
+    #expect(failures.failures.isEmpty)
+    #expect(session._visorFailure == nil)
+  }
+
+  @Test
+  @MainActor
+  func `Failed synchronous pause preparation skips a second teardown deadline`() async throws {
+    let channel = ObservationChannel(0)
+    let readinessGate = ControllableOperation<Void, Never>()
+    let sleeper = ManualSleeper()
+    let failures = DeadlineFailureLog()
+    let session = _ObservationSession(
+      lanes: [
+        _ObservationLane(
+          source: channel.source,
+          handlers: [{ _ in await readinessGate.run(readinessGate.prepare()) }],
+        )._visorErase()
+      ],
+      _visorOnFailure: failures.record,
+      _visorDeadlinePolicy: deadlinePolicy(sleeper),
+    )
+
+    let startup = Task { @MainActor in
+      try await session._visorStart()
+    }
+    try await readinessGate.waitUntilStarted()
+    let readinessSleep = try await sleeper.waitUntilPrepared(1)
+    sleeper.wake(readinessSleep)
+    let teardownSleep = try await sleeper.waitUntilPrepared(2)
+    sleeper.wake(teardownSleep)
+
+    await #expect(throws: _ObservationSourceFailure.self) {
+      try await startup.value
+    }
+    #expect(session._visorIsStopping)
+    let sleepsAfterStartup = sleeper.sleepCount
+
+    // preparePause fails synchronously while stopping: no control task is spawned and
+    // awaitTeardownWithinDeadline returns immediately without arming another teardown watchdog.
+    await #expect(throws: _ObservationSourceFailure.self) {
+      try await session._visorWithPause { }
+    }
+    #expect(sleeper.sleepCount == sleepsAfterStartup + 1)
+
+    let stopped = TestEventCounter()
+    session._visorWhenStopped { stopped.record() }
+    readinessGate.resolveAllInvocations(with: .success(()))
+    try await stopped.wait()
+    #expect(session._visorIsStopped)
+  }
 }
