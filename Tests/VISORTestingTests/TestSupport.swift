@@ -177,6 +177,7 @@ final class SwappableTestingViewModel: ViewModel {
   }
 
   func _visorBuildObservationRecipe(
+    // visor-lint:disable:next internal-visor-bridge-usage - test fixture implementing generated observation bridge
     into visitor: _ObservationRecipeVisitor
   ) {
     visitor.add(

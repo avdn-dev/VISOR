@@ -131,6 +131,7 @@ The following **errors** fail the command in both modes.
 | `strong-effect-owner` | An owner-aware effect closure explicitly retains the model through `self` |
 | `unstable-modal-identity` | A modal destination's ID getter creates a fresh UUID on each read |
 | `task-in-action-handler` | A model action handler directly starts an unstructured task |
+| `task-in-reaction` | A `@Reaction` method directly starts an unstructured task instead of being `async` or using a retained effect owner |
 | `unguarded-lazy-bindings` | A component reads `viewModel.bindings` or constructs bindings for the hosted model, bypassing the observation generation guard |
 | `empty-pending-content` | A pending placeholder can have no child to start preparation. Use `ProgressView()` or keep the transparent default. |
 | `removed-ready-content` | A lazy component declares the retired presentation method. Move prepared UI into `body`. |
@@ -142,6 +143,11 @@ The following **errors** fail the command in both modes.
 | `nested-perform` | A test starts a second operation while the same handle is performing one |
 | `nested-observation-of-same-model` | A nested observation reuses the same model held in a visible `let` |
 | `duplicate-exact-change` | Adjacent equal literals appear in `hasExactChanges` |
+| `unawaited-action-handle` | Code writes `await model.handle(...)` without `.wait()`, which does not wait for asynchronous action completion |
+| `raw-state-mutation-in-view` | A SwiftUI view writes `state[\.field]` directly or binds `$state[\.field]` / `Bindable(state)[\.field]`, bypassing `@StateBinding` and session guards |
+| `unretained-router-in-view` | A SwiftUI view constructs `Router` without `@State`, resetting navigation state on re-evaluation |
+| `invalid-deep-link-scheme` | `configureDeepLinks` receives a static URL scheme literal that does not match RFC 3986 |
+| `internal-visor-bridge-usage` | Application code references an underscored VISOR macro bridge directly |
 
 The following **warnings** run in both modes. Warnings do not fail the command.
 
@@ -155,7 +161,8 @@ The following **warnings** run in both modes. Warnings do not fail the command.
 | `queued-state-reread` | Capture a submitted value if a later read of `self.state` in the operation could change it |
 | `stale-effect-commit` | Check for cancellation before writing state after a suspension in `runWithContext` |
 | `unbounded-snapshot-wait` | Give a test or suite a time limit when it uses `waitUntil` on an explicitly typed observation source |
-| `polling-in-observation-test` | Replace a fixed loop of `Task.yield()` calls in an observation scope with an event or completion |
+| `polling-in-observation-test` | Replace a `Task.yield()` polling loop in an observation scope with an event or completion |
+| `sleep-in-observation-test` | Replace `Task.sleep` in an observation scope with an event, completion, or injected clock |
 | `invalid-suppression` | Fix an unknown or missing rule ID in a `visor-lint:disable` comment |
 
 The **additional warnings** below only run with `--idioms`. Check that each
@@ -169,6 +176,10 @@ suggestion preserves the intended behaviour before changing the code.
 | `redundant-action-completion` | Simplify `ActionCompletion.all` when its array literal has zero or one element |
 | `prefer-direct-perform` | Pass a simple action to `perform` when the operation only dispatches and joins that action |
 | `discarded-action-completion` | Check whether a test intentionally discards the observed model's action completion inside `perform`, for example to check work in progress |
+| `redundant-task-around-action-dispatch` | Call synchronous `handle(_:)` or `send(_:)` directly instead of wrapping fire-and-forget `Task { await ...handle(...).wait() }` |
+| `non-view-router-content-closure` | Extract a dedicated `View` type and pass its initialiser (such as `PushContent.init`) to `RouterHost` or `RouterStack` |
+| `direct-router-in-lazy-view` | Route navigation through ViewModel actions instead of reading `@Environment(Router.self)` or calling `NavigationButton` in a `@LazyViewModel` view |
+| `missing-discardable-result-on-handle` | Add `@discardableResult` to a `@ViewModel` `handle(_:) -> ActionCompletion` method |
 
 The observation checks follow direct statements in named `observe` closures.
 They stop inferring ordering when the handle is passed to an unknown helper.

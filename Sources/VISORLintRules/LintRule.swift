@@ -11,6 +11,7 @@ public enum LintRule: String, CaseIterable, Sendable {
   case strongEffectOwner = "strong-effect-owner"
   case unstableModalIdentity = "unstable-modal-identity"
   case taskInActionHandler = "task-in-action-handler"
+  case taskInReaction = "task-in-reaction"
   case unguardedLazyBindings = "unguarded-lazy-bindings"
   case emptyPendingContent = "empty-pending-content"
   case removedReadyContent = "removed-ready-content"
@@ -22,6 +23,11 @@ public enum LintRule: String, CaseIterable, Sendable {
   case nestedPerform = "nested-perform"
   case nestedObservationOfSameModel = "nested-observation-of-same-model"
   case duplicateExactChange = "duplicate-exact-change"
+  case unawaitedActionHandle = "unawaited-action-handle"
+  case rawStateMutationInView = "raw-state-mutation-in-view"
+  case unretainedRouterInView = "unretained-router-in-view"
+  case invalidDeepLinkScheme = "invalid-deep-link-scheme"
+  case internalVisorBridgeUsage = "internal-visor-bridge-usage"
 
   case misplacedLazyPresentation = "misplaced-lazy-presentation"
   case manualModelObservation = "manual-model-observation"
@@ -32,6 +38,7 @@ public enum LintRule: String, CaseIterable, Sendable {
   case staleEffectCommit = "stale-effect-commit"
   case unboundedSnapshotWait = "unbounded-snapshot-wait"
   case pollingInObservationTest = "polling-in-observation-test"
+  case sleepInObservationTest = "sleep-in-observation-test"
   case invalidSuppression = "invalid-suppression"
 
   case preferActionSender = "prefer-action-sender"
@@ -40,6 +47,10 @@ public enum LintRule: String, CaseIterable, Sendable {
   case redundantActionCompletion = "redundant-action-completion"
   case preferDirectPerform = "prefer-direct-perform"
   case discardedActionCompletion = "discarded-action-completion"
+  case redundantTaskAroundActionDispatch = "redundant-task-around-action-dispatch"
+  case nonViewRouterContentClosure = "non-view-router-content-closure"
+  case directRouterInLazyView = "direct-router-in-lazy-view"
+  case missingDiscardableResultOnHandle = "missing-discardable-result-on-handle"
 
   // MARK: Public
 
@@ -57,6 +68,7 @@ public enum LintRule: String, CaseIterable, Sendable {
          .strongEffectOwner,
          .unstableModalIdentity,
          .taskInActionHandler,
+         .taskInReaction,
          .unguardedLazyBindings,
          .emptyPendingContent,
          .removedReadyContent,
@@ -67,7 +79,12 @@ public enum LintRule: String, CaseIterable, Sendable {
          .expectBeforePerformCompletes,
          .nestedPerform,
          .nestedObservationOfSameModel,
-         .duplicateExactChange:
+         .duplicateExactChange,
+         .unawaitedActionHandle,
+         .rawStateMutationInView,
+         .unretainedRouterInView,
+         .invalidDeepLinkScheme,
+         .internalVisorBridgeUsage:
       .error
 
     case .misplacedLazyPresentation,
@@ -79,13 +96,18 @@ public enum LintRule: String, CaseIterable, Sendable {
          .staleEffectCommit,
          .unboundedSnapshotWait,
          .pollingInObservationTest,
+         .sleepInObservationTest,
          .invalidSuppression,
          .preferActionSender,
          .preferSynthesisedInitialisation,
          .preferEffectOwner,
          .redundantActionCompletion,
          .preferDirectPerform,
-         .discardedActionCompletion:
+         .discardedActionCompletion,
+         .redundantTaskAroundActionDispatch,
+         .nonViewRouterContentClosure,
+         .directRouterInLazyView,
+         .missingDiscardableResultOnHandle:
       .warning
     }
   }
@@ -97,7 +119,11 @@ public enum LintRule: String, CaseIterable, Sendable {
          .preferEffectOwner,
          .redundantActionCompletion,
          .preferDirectPerform,
-         .discardedActionCompletion:
+         .discardedActionCompletion,
+         .redundantTaskAroundActionDispatch,
+         .nonViewRouterContentClosure,
+         .directRouterInLazyView,
+         .missingDiscardableResultOnHandle:
       true
 
     default:

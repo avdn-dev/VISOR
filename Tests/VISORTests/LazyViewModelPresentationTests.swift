@@ -28,6 +28,7 @@ private final class PresentationModel {
   let source: ObservationSource<String>
   let preparation: ControllableOperation<Void, Never>
 
+  @discardableResult
   func handle(_ action: Action) -> ActionCompletion {
     switch action {
     case .enabledChanged(let enabled): updateState(\.enabled, to: enabled)

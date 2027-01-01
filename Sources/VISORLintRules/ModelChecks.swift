@@ -101,6 +101,33 @@ extension UsageVisitor {
     )
   }
 
+  func checkHandleDiscardableResult(members: MemberBlockItemListSyntax, modelName: String) {
+    for member in members {
+      guard
+        let function = member.decl.as(FunctionDeclSyntax.self),
+        function.name.text == "handle",
+        !function.modifiers.contains(where: { ["static", "class"].contains($0.name.text) }),
+        function.signature.parameterClause.parameters.count == 1,
+        let parameter = function.signature.parameterClause.parameters.first,
+        parameter.firstName.text == "_",
+        ["Action", "Self.Action", "\(modelName).Action"].contains(parameter.type.trimmedDescription),
+        let returnType = function.signature.returnClause?.type,
+        ["ActionCompletion", "VISOR.ActionCompletion"].contains(returnType.trimmedDescription)
+      else { continue }
+
+      let hasDiscardableResult = function.attributes.contains { element in
+        element.as(AttributeSyntax.self)?.attributeName.trimmedDescription == "discardableResult"
+      }
+      if !hasDiscardableResult {
+        emit(
+          Syntax(function.name),
+          .missingDiscardableResultOnHandle,
+          "Add @discardableResult to handle(_:) so callers that do not wait for ActionCompletion do not need to discard it explicitly.",
+        )
+      }
+    }
+  }
+
   func isModel(_ model: ClassDeclSyntax) -> Bool {
     model.attributes.contains { element in
       guard let attribute = element.as(AttributeSyntax.self) else { return false }

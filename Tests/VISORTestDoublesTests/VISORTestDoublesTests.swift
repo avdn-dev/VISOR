@@ -101,6 +101,7 @@ struct VISORTestDoublesTests {
   @Test
   func `Selective retirement keeps unrelated COW storage unique`() {
     let copyCounter = TestDoubleCopyCounter()
+    // visor-lint:disable:next internal-visor-bridge-usage - direct unit test of macro storage bridge
     let storage = _TestDoubleStorage(TestDoubleCopyState(
       retiredValue: "retired",
       probe: TestDoubleCopyProbe(copyCounter: copyCounter),

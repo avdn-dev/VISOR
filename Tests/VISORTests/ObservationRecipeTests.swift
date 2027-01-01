@@ -29,6 +29,7 @@ struct ObservationRecipeTests {
   func `One source becomes one lane in declaration order`() async throws {
     let channel = ObservationChannel(7)
     let log = ObservationRecipeLog()
+    // visor-lint:disable:next internal-visor-bridge-usage - direct unit test of observation recipe bridge
     let visitor = _ObservationRecipeVisitor()
 
     visitor.add(

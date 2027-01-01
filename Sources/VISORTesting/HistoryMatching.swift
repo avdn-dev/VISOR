@@ -108,6 +108,7 @@ extension ObservationTest {
   // MARK: Private
 
   private func strictHistory<Value>(
+    // visor-lint:disable:next internal-visor-bridge-usage - VISORTesting bridges internal state field metadata
     for field: _StateField<SUT.State, Value>,
     in journal: StateJournal,
     sourceLocation: SourceLocation,

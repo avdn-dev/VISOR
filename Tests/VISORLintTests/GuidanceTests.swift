@@ -151,6 +151,7 @@ struct GuidanceTests {
       import struct _Concurrency.Task
       import func Observation.withObservationTracking
       @ViewModel final class Player {
+        @discardableResult
         func handle(_ action: Action) -> ActionCompletion {
           Task { await play() }
           withObservationTracking { read() } onChange: { refresh() }

@@ -117,6 +117,7 @@ struct RuleCatalogueContractTests {
           import VISOR
           @ViewModel final class Editor {
             enum Action { @StateBinding(\\State.title) case edit(String) }
+            @discardableResult
             func handle(_ action: Action) -> ActionCompletion {
               switch action {
               case .edit(let value): updateState(\\.title, to: value)
@@ -248,8 +249,31 @@ struct RuleCatalogueContractTests {
           import VISOR
           @ViewModel final class Player {
             let effect = LatestEffect()
+            @discardableResult
             func handle(_ action: Action) -> ActionCompletion {
               effect.run { await play() }.completion
+            }
+          }
+          """,
+      )
+
+    case .taskInReaction:
+      ContractSample(
+        failing: """
+          import VISOR
+          @ViewModel final class SyncModel {
+            @Reaction(source: \\SyncModel.source)
+            func onChange(_ value: Int) {
+              Task { await sync(value) }
+            }
+          }
+          """,
+        passing: """
+          import VISOR
+          @ViewModel final class SyncModel {
+            @Reaction(source: \\SyncModel.source)
+            func onChange(_ value: Int) async {
+              await sync(value)
             }
           }
           """,
@@ -462,6 +486,104 @@ struct RuleCatalogueContractTests {
           """,
       )
 
+    case .unawaitedActionHandle:
+      ContractSample(
+        failing: """
+          import VISORTesting
+          func exercise() async throws {
+            try await observe(sut) { _ in
+              await sut.handle(.refresh)
+            }
+          }
+          """,
+        passing: """
+          import VISORTesting
+          func exercise() async throws {
+            try await observe(sut) { test in
+              await test.perform(.refresh)
+            }
+          }
+          """,
+      )
+
+    case .rawStateMutationInView:
+      ContractSample(
+        failing: """
+          import SwiftUI
+          import VISOR
+          @LazyViewModel(Model.self) struct Screen: View {
+            var body: some View {
+              Button("Reset") { state[\\.title] = "" }
+            }
+          }
+          """,
+        passing: """
+          import SwiftUI
+          import VISOR
+          @LazyViewModel(Model.self) struct Screen: View {
+            var body: some View {
+              Button("Reset") { send(.reset) }
+            }
+          }
+          """,
+      )
+
+    case .unretainedRouterInView:
+      ContractSample(
+        failing: """
+          import SwiftUI
+          import VISOR
+          struct RootScreen: View {
+            let router = Router<AppScene>()
+            var body: some View { EmptyView() }
+          }
+          """,
+        passing: """
+          import SwiftUI
+          import VISOR
+          struct RootScreen: View {
+            @State private var router = Router<AppScene>()
+            var body: some View { EmptyView() }
+          }
+          """,
+      )
+
+    case .invalidDeepLinkScheme:
+      ContractSample(
+        failing: """
+          import VISOR
+          func configure(_ router: Router<AppScene>) throws {
+            try router.configureDeepLinks(scheme: "myapp://", parsers: [])
+          }
+          """,
+        passing: """
+          import VISOR
+          func configure(_ router: Router<AppScene>) throws {
+            try router.configureDeepLinks(scheme: "myapp", parsers: [])
+          }
+          """,
+      )
+
+    case .internalVisorBridgeUsage:
+      ContractSample(
+        failing: """
+          import SwiftUI
+          import VISOR
+          struct Misuse: View {
+            @Environment(\\._visorRouter) private var router
+            var body: some View { EmptyView() }
+          }
+          """,
+        passing: """
+          import SwiftUI
+          import VISOR
+          struct Clean: View {
+            @Environment(Router<AppScene>.self) private var router
+            var body: some View { EmptyView() }
+          }
+          """,
+      )
+
     case .misplacedLazyPresentation:
       ContractSample(
         failing: """
@@ -562,6 +684,7 @@ struct RuleCatalogueContractTests {
           import VISOR
           @ViewModel final class Editor {
             let owner = LatestEffect()
+            @discardableResult
             func handle(_ action: Action) -> ActionCompletion {
               owner.run { 42 }.completion
             }
@@ -645,6 +768,26 @@ struct RuleCatalogueContractTests {
           func exercise() async throws {
             try await observe(sut) { _ in
               for _ in 0..<5 { await Task.yield() }
+            }
+          }
+          """,
+        passing: """
+          import VISORTesting
+          func exercise() async throws {
+            try await observe(sut) { test in
+              await test.perform(.refresh)
+            }
+          }
+          """,
+      )
+
+    case .sleepInObservationTest:
+      ContractSample(
+        failing: """
+          import VISORTesting
+          func exercise() async throws {
+            try await observe(sut) { _ in
+              try await Task.sleep(for: .milliseconds(10))
             }
           }
           """,
@@ -780,6 +923,98 @@ struct RuleCatalogueContractTests {
             try await observe(sut) { test in
               await test.perform(.refresh)
             }
+          }
+          """,
+      )
+
+    case .redundantTaskAroundActionDispatch:
+      ContractSample(
+        failing: """
+          import VISOR
+          func trigger(_ send: Model.ActionSender) {
+            Task { await send(.save)?.wait() }
+          }
+          """,
+        passing: """
+          import VISOR
+          func trigger(_ send: Model.ActionSender) {
+            send(.save)
+          }
+          """,
+      )
+
+    case .nonViewRouterContentClosure:
+      ContractSample(
+        failing: """
+          import SwiftUI
+          import VISOR
+          struct Shell: View {
+            @State private var router = Router<AppScene>()
+            var body: some View {
+              RouterHost(
+                router: router,
+                pushContent: { route in
+                  switch route {
+                  case .detail: DetailView()
+                  }
+                },
+                sheetContent: S.init,
+                fullScreenContent: F.init,
+              ) { HomeView() }
+            }
+          }
+          """,
+        passing: """
+          import SwiftUI
+          import VISOR
+          struct Shell: View {
+            @State private var router = Router<AppScene>()
+            var body: some View {
+              RouterHost(
+                router: router,
+                pushContent: P.init,
+                sheetContent: S.init,
+                fullScreenContent: F.init,
+              ) { HomeView() }
+            }
+          }
+          """,
+      )
+
+    case .directRouterInLazyView:
+      ContractSample(
+        failing: """
+          import SwiftUI
+          import VISOR
+          @LazyViewModel(FeatureModel.self) struct FeatureScreen: View {
+            @Environment(Router<AppScene>.self) private var router
+            var body: some View { Text(state.title) }
+          }
+          """,
+        passing: """
+          import SwiftUI
+          import VISOR
+          @LazyViewModel(FeatureModel.self) struct FeatureScreen: View {
+            var body: some View {
+              Button("Next") { send(.openDetail) }
+            }
+          }
+          """,
+      )
+
+    case .missingDiscardableResultOnHandle:
+      ContractSample(
+        failing: """
+          import VISOR
+          @ViewModel final class Editor {
+            func handle(_ action: Action) -> ActionCompletion { .completed }
+          }
+          """,
+        passing: """
+          import VISOR
+          @ViewModel final class Editor {
+            @discardableResult
+            func handle(_ action: Action) -> ActionCompletion { .completed }
           }
           """,
       )

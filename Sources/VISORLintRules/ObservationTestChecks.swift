@@ -51,10 +51,11 @@ private final class ObservationTestVisitor: SyntaxVisitor {
     else { return .visitChildren }
     let handle = rawHandle == "_" ? nil : rawHandle
     let model = memberPath(argument)
-    let effectiveModel = handle.map { model == [$0] ? nil : model } ?? model
+    let effectiveModel = handle.map { model?.first == $0 ? nil : model } ?? model
     if let handle {
       ExactChangeVisitor(handle: handle, scope: scope, emit: emit).walk(scope.statements)
     }
+    ObservationScopeVisitor(types: types, model: effectiveModel, scope: scope, emit: emit).walk(scope.statements)
     checkStatements(scope, handle: handle, model: effectiveModel, insidePerform: false)
     return .visitChildren
   }
@@ -82,12 +83,7 @@ private final class ObservationTestVisitor: SyntaxVisitor {
   }
 
   private func observedArgument(_ call: FunctionCallExprSyntax) -> ExprSyntax? {
-    guard
-      types.matches(call.calledExpression.words, at: call, module: "VISORTesting", name: "observe"),
-      let first = call.arguments.first, first.label == nil,
-      call.arguments.dropFirst().allSatisfy({ ["maximumCommitCountPerAction", "sourceLocation"].contains($0.label?.text) })
-    else { return nil }
-    return first.expression
+    observedTarget(in: call, types: types)
   }
 
   /// Inspect direct statements only. A helper or a conditional can perform
@@ -96,6 +92,7 @@ private final class ObservationTestVisitor: SyntaxVisitor {
     var beforeFirstPerform = true
     for statement in scope.statements {
       if let loop = statement.item.as(ForStmtSyntax.self) { checkPolling(loop) }
+      if let loop = statement.item.as(WhileStmtSyntax.self) { checkWhilePolling(loop) }
       let mutation = TestScopeMutation(model: model, handle: handle)
       mutation.walk(statement.item)
       if mutation.found { break }
@@ -167,6 +164,15 @@ private final class ObservationTestVisitor: SyntaxVisitor {
       loop.body.statements.first?.item.words == ["await", "Task", ".", "yield", "(", ")"]
     else { return }
     emit(Syntax(loop), .pollingInObservationTest, "Wait for an event or action completion instead of counting yields.")
+  }
+
+  private func checkWhilePolling(_ loop: WhileStmtSyntax) {
+    guard
+      !types.isUnqualifiedSymbolShadowed("Task", at: loop),
+      loop.body.statements.count == 1,
+      loop.body.statements.first?.item.words == ["await", "Task", ".", "yield", "(", ")"]
+    else { return }
+    emit(Syntax(loop), .pollingInObservationTest, "Wait for an event or action completion instead of polling with Task.yield().")
   }
 
   private func checkSnapshotWait(_ call: FunctionCallExprSyntax, member: MemberAccessExprSyntax) {
@@ -266,29 +272,113 @@ private final class ExactChangeVisitor: SyntaxVisitor {
   }
 
   private func isHandleShadowed(at node: some SyntaxProtocol) -> Bool {
-    let position = node.positionAfterSkippingLeadingTrivia
-    var current = node.parent
-    while let ancestor = current {
-      if ancestor.id == scopeID { return false }
-      if let items = ancestor.as(CodeBlockItemListSyntax.self) {
-        for item in items.reversed() where item.endPosition <= position {
-          if
-            let variable = item.item.as(VariableDeclSyntax.self),
-            variable.bindings.contains(where: { $0.pattern.words.contains(handle) })
-          {
-            return true
-          }
-        }
-      }
-      if
-        let closure = ancestor.as(ClosureExprSyntax.self),
-        let parameterClause = closure.signature?.parameterClause,
-        parameterClause.words.contains(handle)
-      {
-        return true
-      }
-      current = ancestor.parent
+    isShadowedInScope(handle, at: node, stoppingAt: scopeID, ignoreShorthandCaptures: true)
+  }
+}
+
+private func observedTarget(in call: FunctionCallExprSyntax, types: ImportedTypes) -> ExprSyntax? {
+  guard
+    types.matches(call.calledExpression.words, at: call, module: "VISORTesting", name: "observe"),
+    let first = call.arguments.first, first.label == nil,
+    call.arguments.dropFirst().allSatisfy({ ["maximumCommitCountPerAction", "sourceLocation"].contains($0.label?.text) })
+  else { return nil }
+  return first.expression
+}
+
+// MARK: - ObservationScopeVisitor
+
+/// Checks `Task.sleep` and unawaited `model.handle(...)` anywhere inside an
+/// `observe` scope while ignoring closures passed as dependency arguments.
+private final class ObservationScopeVisitor: SyntaxVisitor {
+
+  // MARK: Lifecycle
+
+  init(
+    types: ImportedTypes,
+    model: [String]?,
+    scope: ClosureExprSyntax,
+    emit: @escaping (Syntax, LintRule, String) -> Void,
+  ) {
+    self.types = types
+    self.model = model
+    scopeID = scope.id
+    self.emit = emit
+    super.init(viewMode: .sourceAccurate)
+  }
+
+  // MARK: Internal
+
+  override func visit(_ closure: ClosureExprSyntax) -> SyntaxVisitorContinueKind {
+    // Nested `observe(...)` scopes are walked by ObservationTestVisitor with their own scope visitor.
+    if
+      let parentCall = closure.parent?.as(FunctionCallExprSyntax.self),
+      parentCall.trailingClosure?.id == closure.id,
+      observedTarget(in: parentCall, types: types) != nil
+    {
+      return .skipChildren
     }
-    return false
+    // Allow `perform { ... }` trailing closures and `Task { ... }` blocks,
+    // but skip closures passed as dependency-injection arguments (e.g. `sleep: { try await Task.sleep(for: $0) }`).
+    if
+      let labelled = closure.parent?.as(LabeledExprSyntax.self),
+      let label = labelled.label?.text,
+      label != "operation"
+    {
+      return .skipChildren
+    }
+    return .visitChildren
+  }
+
+  override func visit(_: MemberBlockSyntax) -> SyntaxVisitorContinueKind {
+    .skipChildren
+  }
+
+  override func visit(_ call: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+    if
+      let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+      member.declName.baseName.text == "sleep",
+      let base = member.base,
+      let basePath = memberPath(base),
+      basePath == ["_Concurrency", "Task"] || (basePath == ["Task"] && !types.isUnqualifiedSymbolShadowed("Task", at: call))
+    {
+      emit(
+        Syntax(call.calledExpression),
+        .sleepInObservationTest,
+        "Replace Task.sleep in an observation test with an event, action completion, or injected clock.",
+      )
+    }
+    return .visitChildren
+  }
+
+  override func visit(_ awaited: AwaitExprSyntax) -> SyntaxVisitorContinueKind {
+    guard
+      let model,
+      !isModelShadowed(at: awaited),
+      let call = awaited.expression.as(FunctionCallExprSyntax.self),
+      call.arguments.count == 1,
+      call.arguments.first?.label == nil,
+      call.trailingClosure == nil,
+      memberPath(call.calledExpression) == model + ["handle"],
+      unawaitedActionHandleMessage(for: awaited, types: types) == nil
+    else { return .visitChildren }
+
+    emit(
+      Syntax(awaited),
+      .unawaitedActionHandle,
+      "handle(_:) returns ActionCompletion synchronously. Call await ...handle(...).wait() to wait for completion.",
+    )
+    return .visitChildren
+  }
+
+  // MARK: Private
+
+  private let types: ImportedTypes
+  private let model: [String]?
+  private let scopeID: SyntaxIdentifier
+  private let emit: (Syntax, LintRule, String) -> Void
+
+  private func isModelShadowed(at node: some SyntaxProtocol) -> Bool {
+    guard let rootName = model?.first else { return false }
+    return isShadowedInScope(rootName, at: node, stoppingAt: scopeID, ignoreShorthandCaptures: true)
   }
 }

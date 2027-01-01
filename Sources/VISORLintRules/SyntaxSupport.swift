@@ -87,7 +87,9 @@ func constructorTypeWords(_ call: FunctionCallExprSyntax, annotatedType: TypeSyn
   if let generic = callee.as(GenericSpecializationExprSyntax.self) {
     callee = generic.expression
   }
-  return Array(callee.words.prefix { $0 != "<" })
+  let words = callee.words
+  guard !words.contains("<") else { return [] }
+  return words
 }
 
 // MARK: - ImportedTypes
@@ -104,6 +106,9 @@ struct ImportedTypes {
     models = visitor.models
     modalDestinations = visitor.modalDestinations
     observationSourceMembers = visitor.observationSourceMembers
+    viewTypes = visitor.viewTypes
+    lazyViewTypes = visitor.lazyViewTypes
+    hasTestableVisorImport = visitor.hasTestableVisorImport
   }
 
   // MARK: Internal
@@ -113,6 +118,9 @@ struct ImportedTypes {
   let models: Set<String>
   let modalDestinations: Set<String>
   let observationSourceMembers: Set<String>
+  let viewTypes: Set<String>
+  let lazyViewTypes: Set<String>
+  let hasTestableVisorImport: Bool
 
   func matches(_ words: [String], module: String, name: String) -> Bool {
     guard modules.contains(module) else { return false }
@@ -153,13 +161,22 @@ private final class Declarations: SyntaxVisitor {
   var models = Set<String>()
   var modalDestinations = Set<String>()
   var observationSourceMembers = Set<String>()
+  var viewTypes = Set<String>()
+  var lazyViewTypes = Set<String>()
+  var hasTestableVisorImport = false
 
   override func visit(_ node: ImportDeclSyntax) -> SyntaxVisitorContinueKind {
     if let module = node.path.first?.name.text {
       modules.insert(module)
+      let isTestable = node.attributes.contains { element in
+        element.as(AttributeSyntax.self)?.attributeName.trimmedDescription == "testable"
+      }
+      if isTestable, ["VISOR", "VISORObservation", "VISORTesting", "VISORTestDoubles"].contains(module) {
+        hasTestableVisorImport = true
+      }
       if
         node.importKindSpecifier != nil, let name = node.path.last?.name.text,
-        !["VISOR", "VISORObservation", "Foundation", "SwiftUI"].contains(module),
+        !["VISOR", "VISORObservation", "VISORTestDoubles", "Foundation", "SwiftUI"].contains(module),
         !(module == "VISORTesting" && name == "observe"), !(module == "Testing" && name == "Test"),
         !(module == "_Concurrency" && name == "Task"), !(module == "Observation" && name == "withObservationTracking")
       { declaredTypes.insert(name) }
@@ -184,6 +201,22 @@ private final class Declarations: SyntaxVisitor {
   override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind {
     declaredTypes.insert(node.name.text)
     recordModalConformance(typeName: node.name.text, inheritance: node.inheritanceClause)
+    let isLazyView = node.attributes.contains { element in
+      guard let attribute = element.as(AttributeSyntax.self) else { return false }
+      return [["LazyViewModel"], ["VISOR", ".", "LazyViewModel"]].contains(attribute.attributeName.words)
+    }
+    if isLazyView {
+      lazyViewTypes.insert(node.name.text)
+      viewTypes.insert(node.name.text)
+    } else if
+      let inherited = node.inheritanceClause?.inheritedTypes,
+      inherited.contains(where: { entry in
+        let base = entry.type.as(AttributedTypeSyntax.self)?.baseType ?? entry.type
+        return base.words == ["View"] || base.words == ["SwiftUI", ".", "View"]
+      })
+    {
+      viewTypes.insert(node.name.text)
+    }
     return .visitChildren
   }
 
@@ -365,11 +398,17 @@ private func genericParametersBind(_ name: String, in node: Syntax) -> Bool {
   return clause?.parameters.contains(where: { $0.name.text == name }) == true
 }
 
-func isShadowedInScope(_ name: String, at expression: some SyntaxProtocol) -> Bool {
+func isShadowedInScope(
+  _ name: String,
+  at expression: some SyntaxProtocol,
+  stoppingAt scopeID: SyntaxIdentifier? = nil,
+  ignoreShorthandCaptures: Bool = false,
+) -> Bool {
   let position = expression.positionAfterSkippingLeadingTrivia
   var previous = Syntax(expression)
   var current = expression.parent
   while let node = current {
+    if node.id == scopeID { return false }
     if genericParametersBind(name, in: node) { return true }
     if let items = node.as(CodeBlockItemListSyntax.self) {
       for item in items.reversed() where item.endPosition <= position {
@@ -396,6 +435,7 @@ func isShadowedInScope(_ name: String, at expression: some SyntaxProtocol) -> Bo
       }
       for capture in signature.capture?.items ?? [] {
         let words = capture.words.filter { $0 != "," }
+        if ignoreShorthandCaptures, words == [name] { continue }
         if words.prefix(while: { $0 != "=" }).contains(name) { return true }
       }
     }
@@ -604,9 +644,9 @@ func isObservationSourceExpression(_ expression: ExprSyntax, types: ImportedType
   {
     return true
   }
-  if let initializer = field.initializer?.value {
+  if let initialiser = field.initializer?.value {
     if
-      let member = initializer.as(MemberAccessExprSyntax.self),
+      let member = initialiser.as(MemberAccessExprSyntax.self),
       member.declName.baseName.text == "source",
       let base = member.base,
       isObservationChannelExpression(base, types: types)
@@ -614,7 +654,7 @@ func isObservationSourceExpression(_ expression: ExprSyntax, types: ImportedType
       return true
     }
     if
-      let call = initializer.as(FunctionCallExprSyntax.self),
+      let call = initialiser.as(FunctionCallExprSyntax.self),
       let member = call.calledExpression.as(MemberAccessExprSyntax.self),
       let base = member.base,
       types.matches(Array(base.words.prefix { $0 != "<" }), at: call, module: "VISORObservation", name: "ObservationSource")

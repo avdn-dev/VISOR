@@ -155,6 +155,7 @@ struct EffectAndBindingTests {
       import VISOR
       @ViewModel final class Editor {
         let owner = LatestEffect()
+        @discardableResult
         func handle(_ action: Action) -> ActionCompletion {
           owner.run { 42 }
           return .completed
@@ -188,6 +189,7 @@ struct EffectAndBindingTests {
       import VISOR
       @ViewModel final class Editor {
         let owner = LatestEffect()
+        @discardableResult
         func handle(_ action: Action) -> ActionCompletion {
           switch action {
           case .save:

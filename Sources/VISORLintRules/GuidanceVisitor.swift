@@ -12,9 +12,13 @@ extension UsageVisitor {
           ["Action", "Self.Action", "\(modelName).Action"].contains(parameters.first?.type.trimmedDescription) &&
           ["ActionCompletion", "VISOR.ActionCompletion"].contains(function.signature.returnClause?.type.trimmedDescription) &&
           !function.modifiers.contains { ["static", "class"].contains($0.name.text) }
-        GuidanceVisitor(usage: self, actionHandler: isActionHandler).walk(body)
+        let isReaction = function.attributes.contains { element in
+          guard let attribute = element.as(AttributeSyntax.self) else { return false }
+          return types.matches(attribute.attributeName.words, at: attribute, module: "VISOR", name: "Reaction")
+        }
+        GuidanceVisitor(usage: self, actionHandler: isActionHandler, reaction: isReaction).walk(body)
       } else if let body = member.decl.as(InitializerDeclSyntax.self)?.body {
-        GuidanceVisitor(usage: self, actionHandler: false).walk(body)
+        GuidanceVisitor(usage: self, actionHandler: false, reaction: false).walk(body)
       }
     }
   }
@@ -26,9 +30,10 @@ private final class GuidanceVisitor: SyntaxVisitor {
 
   // MARK: Lifecycle
 
-  init(usage: UsageVisitor, actionHandler: Bool) {
+  init(usage: UsageVisitor, actionHandler: Bool, reaction: Bool) {
     self.usage = usage
     self.actionHandler = actionHandler
+    self.reaction = reaction
     super.init(viewMode: .sourceAccurate)
   }
 
@@ -58,6 +63,12 @@ private final class GuidanceVisitor: SyntaxVisitor {
         .taskInActionHandler,
         "Submit asynchronous action work to a retained effect and return its completion.",
       )
+    } else if reaction, closureDepth == 0, isTaskCreation(call) {
+      usage.emit(
+        Syntax(call.calledExpression),
+        .taskInReaction,
+        "Make this @Reaction method async or submit work to a retained effect owner instead of starting an unstructured Task.",
+      )
     } else if
       matches(call.calledExpression, module: "Observation", name: "withObservationTracking"),
       call.arguments.contains(where: { $0.label?.text == "onChange" }) ||
@@ -77,6 +88,7 @@ private final class GuidanceVisitor: SyntaxVisitor {
 
   private let usage: UsageVisitor
   private let actionHandler: Bool
+  private let reaction: Bool
   private var closureDepth = 0
 
   private func isTaskCreation(_ call: FunctionCallExprSyntax) -> Bool {

@@ -68,7 +68,9 @@ public func lint(
   guard source.contains("VISOR") else { return [] }
   let tree = Parser.parse(source: source)
   let types = ImportedTypes(tree)
-  guard !types.modules.isDisjoint(with: ["VISOR", "VISORObservation", "VISORTesting"]) else { return [] }
+  guard !types.modules.isDisjoint(with: ["VISOR", "VISORObservation", "VISORTesting", "VISORTestDoubles"]) else {
+    return []
+  }
   let converter = SourceLocationConverter(fileName: path, tree: tree)
   let suppressions = InlineSuppressions(tree: tree, converter: converter, path: path)
   let runIdioms = configuration.shouldRunIdiomVisitors
@@ -129,13 +131,18 @@ final class UsageVisitor: SyntaxVisitor {
 
   override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind {
     checkLazyView(node)
+    checkRouterInView(node)
+    checkDirectRouterInLazyView(node)
     return .visitChildren
   }
 
   override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind {
     if isModel(node) {
       checkModelGuidance(members: node.memberBlock.members, modelName: node.name.text)
-      if includeIdioms { checkModelInitialisation(node) }
+      if includeIdioms {
+        checkModelInitialisation(node)
+        checkHandleDiscardableResult(members: node.memberBlock.members, modelName: node.name.text)
+      }
     }
     return .visitChildren
   }
@@ -147,6 +154,9 @@ final class UsageVisitor: SyntaxVisitor {
       types.models.contains(modelName)
     {
       checkModelGuidance(members: node.memberBlock.members, modelName: modelName)
+      if includeIdioms {
+        checkHandleDiscardableResult(members: node.memberBlock.members, modelName: modelName)
+      }
     }
     return .visitChildren
   }
@@ -165,6 +175,9 @@ final class UsageVisitor: SyntaxVisitor {
 
   override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
     checkEffectCapacity(node)
+    checkDeepLinkScheme(node)
+    checkRouterContentClosures(node)
+    checkRedundantTaskAroundDispatch(node)
     guard let member = node.calledExpression.as(MemberAccessExprSyntax.self) else { return .visitChildren }
     let method = member.declName.baseName.text
     if includeIdioms, method == "all" {
@@ -177,6 +190,31 @@ final class UsageVisitor: SyntaxVisitor {
     if method == "run" || method == "runWithContext" || method == "enqueue" {
       checkEffect(node, base: base, method: method)
     }
+    return .visitChildren
+  }
+
+  override func visit(_ node: AwaitExprSyntax) -> SyntaxVisitorContinueKind {
+    checkUnawaitedActionHandle(node)
+    return .visitChildren
+  }
+
+  override func visit(_ node: SubscriptCallExprSyntax) -> SyntaxVisitorContinueKind {
+    checkRawStateMutationInView(node)
+    return .visitChildren
+  }
+
+  override func visit(_ node: DeclReferenceExprSyntax) -> SyntaxVisitorContinueKind {
+    checkInternalBridgeReference(Syntax(node), name: node.baseName.text)
+    return .skipChildren
+  }
+
+  override func visit(_ node: IdentifierTypeSyntax) -> SyntaxVisitorContinueKind {
+    checkInternalBridgeReference(Syntax(node.name), name: node.name.text)
+    return .visitChildren
+  }
+
+  override func visit(_ node: MemberTypeSyntax) -> SyntaxVisitorContinueKind {
+    checkInternalBridgeReference(Syntax(node.name), name: node.name.text)
     return .visitChildren
   }
 
@@ -217,8 +255,8 @@ final class UsageVisitor: SyntaxVisitor {
       return types.matches(returnType.words, at: node, module: "VISOR", name: "ActionCompletion")
     }
     if
-      let initializer = node.parent?.as(InitializerClauseSyntax.self),
-      let binding = initializer.parent?.as(PatternBindingSyntax.self),
+      let initialiser = node.parent?.as(InitializerClauseSyntax.self),
+      let binding = initialiser.parent?.as(PatternBindingSyntax.self),
       let type = binding.typeAnnotation?.type
     {
       return types.matches(type.words, at: node, module: "VISOR", name: "ActionCompletion")
