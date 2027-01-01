@@ -25,7 +25,7 @@ public enum LintCommand {
 
   // MARK: Public
 
-  public static let version = "14.0.0"
+  public static let version = "14.1.0"
 
   public static func run(
     arguments: [String],
