@@ -144,6 +144,16 @@ VISOR records one Swift Testing issue for an expectation mismatch or an observat
 
 Cancellation remains cancellation, and an error thrown by the test body or performed domain operation remains that error. A result already produced by a result-bearing operation is not replaced with a fabricated infrastructure result.
 
+## Concurrency helpers
+
+`VISORTesting` provides deterministic synchronisation primitives so tests do not rely on sleeps or `Task.yield()` loops:
+
+- `ControllableOperation`: prepare an invocation synchronously before starting it, wait for it to start, cancel, or finish (`waitUntilStarted`, `waitUntilCancelled`, `waitUntilFinished`), and resolve individual invocations (`resolve(_:with:)`) or all invocations (`resolveAllInvocations(with:)`) on demand.
+- `TestBarrier`: a one-shot rendezvous (`arriveAndWait()`, `waitUntilArrived(count:)`) that coordinates concurrent tasks until the expected participant count arrives.
+- `TestEventCounter`: a thread-safe counter (`record()`, `wait()`, `wait(untilEventCount:)`) for deterministic event acknowledgement across tasks.
+- `ObservationSource.waitUntil(_:)`: awaits a snapshot matching a predicate on an observation source. Always pair it with a Swift Testing `.timeLimit(...)` trait on the test or suite.
+- `observe(_:maximumCommitCountPerAction:sourceLocation:_:)`: raises or narrows the default 8,000 raw-commit bound per `perform` window when an action intentionally writes a high volume of State updates.
+
 ## Generated test doubles
 
 Import `VISORTestDoubles` where the protocol and generated peers are declared.
@@ -151,7 +161,7 @@ No separate Observation import is required.
 
 ### @GenerateStub
 
-Apply `@GenerateStub` to a protocol to create `Stub<Name>` with configurable properties, return values, errors, and implementations:
+Apply `@GenerateStub` to a protocol to create `Stub<Name>` with configurable properties, return values, and throwing results (for custom implementation closures, use `@GenerateSpy`):
 
 ```swift
 import VISORTestDoubles
@@ -164,8 +174,10 @@ protocol ProfileService {
 
 let stub = StubProfileService()
 stub.name = "Preview"
-stub.loadReturnValue = [.preview]
+stub.loadResult = .success([.preview])
 ```
+
+Throwing methods generate a `<method>Result: Result<ReturnType, Failure>` property so tests can configure either `.success(...)` or `.failure(...)`. Non-throwing methods generate `<method>ReturnValue`.
 
 Generated defaults cover common scalar, optional, collection, `Data`, `Decimal`, and finished `AsyncStream` types. A custom property type without a known default uses an implicitly unwrapped optional; a custom method result fails fast until configured.
 
@@ -196,21 +208,23 @@ protocol ProfileService {
 }
 
 let spy = SpyProfileService()
-spy.loadReturnValue = [.preview]
+spy.loadResult = .success([.preview])
 
 _ = try await spy.load()
+try await spy.save(.preview)
 
 #expect(spy.loadCallCount == 1)
-#expect(spy.calls == [.load])
+#expect(spy.saveCallCount == 1)
+#expect(spy.calls.count == 2)
 ```
 
-Depending on the protocol declaration, generated members include call counts, last received arguments, invocation histories, configurable return/error values and implementation closures, plus an ordered `Call` enum log.
+Depending on the protocol declaration, generated members include call counts, last received arguments, invocation histories, configurable return/error values and implementation closures, plus an ordered `Call` enum log. Add `extension SpyProfileService.Call: Equatable {}` when all parameter types are `Equatable` and you want direct equality assertions on `calls`. Use `StubSequence` (`Sendable` and `Equatable` when its value type is) inside a `@GenerateSpy` `<method>Implementation` closure (or a hand-written double) when successive calls should return a deterministic series of values.
 
 The generated peer has the fixed name `Stub<Name>` or `Spy<Name>`. Generated member names retain their usual spelling when possible. If a protocol member or overload would make one invalid, the macro emits a warning and uses a deterministic fallback such as `fetchReturnValueGenerated` or `recordedCalls`.
 
 Generation fails with an error and emits no peer when the macro cannot produce a complete conformance. Unsupported requirements include associated types, static or class members, subscripts, initialisers, variadic methods, effectful property accessors and unrecognised protocol members. These are current generated-API boundaries, not limitations of Swift itself.
 
-Inherited protocols are unsupported because a peer macro cannot inspect their requirements. `AnyObject` is allowed because the generated peer is a class. `Sendable` inheritance is allowed only with the `.sendable` trait described below.
+Inherited protocols are unsupported because a peer macro cannot inspect their requirements. `AnyObject` is allowed because the generated peer is a class. Explicitly `@MainActor` protocols may inherit `Sendable` with or without the `.sendable` trait because the actor protects their mutable storage; other `Sendable` protocols require `.sendable`.
 
 ### Isolation
 
@@ -239,15 +253,15 @@ nonisolated protocol AnalyticsService: Sendable {
 }
 ```
 
-The generated double stores all mutable configuration and call history in one synchronised value. User implementation closures run after its lock is released, so they may suspend or re-enter the double.
+For a nonisolated protocol, the generated double stores all mutable configuration and call history in one lock-backed value. User implementation closures run after its lock is released, so they may suspend or re-enter the double. For an explicitly `@MainActor` protocol, `.sendable` keeps `@MainActor` ownership instead of adding locks or nonisolated async witnesses, so actor-isolated properties and closures remain on `MainActor`.
 
-The conformance is checked rather than `@unchecked`. Every retained property, result, error, recorded argument, and implementation closure must therefore be `Sendable`. A generic argument constrained to `Sendable` can be retained through existential erasure; an unconstrained generic is supported only where the generated double does not retain it.
+The conformance is checked rather than `@unchecked`. On nonisolated `.sendable` doubles, every retained property, result, error, recorded argument, and implementation closure must therefore be `Sendable`. A generic argument constrained to `Sendable` can be retained through existential erasure; an unconstrained generic is supported only where the generated double does not retain it.
 
 These concepts are independent:
 
 | Concept | Meaning |
 |---|---|
-| `.sendable` | Synchronises generated mutable State and gives the double checked `Sendable` conformance |
+| `.sendable` | Gives the double checked `Sendable` conformance, using lock-backed storage for nonisolated protocols or retaining `@MainActor` isolation on explicitly `@MainActor` protocols |
 | `nonisolated` | Keeps the declaration independent of a consumer target's default actor isolation |
 | `@concurrent` | Gives an eligible async protocol requirement its declared execution behaviour |
 

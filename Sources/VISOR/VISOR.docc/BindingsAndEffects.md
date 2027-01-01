@@ -211,14 +211,14 @@ For a read that belongs to a SwiftUI task, call an async model method directly.
 }
 ```
 
-The method runs in the caller’s task. Check cancellation and the current
+The method runs in the caller's task. Check cancellation and the current
 route before starting, and after suspension before publishing a result.
-A direct call bypasses the sender’s readiness checks. Keep the method
+A direct call bypasses the sender's readiness checks. Keep the method
 scoped to this task. A weak capture permits release before the call begins.
 The running method can still retain the model.
 
 If opening a session returns while the session remains active, keep the
-method suspended for the session’s lifetime. Stop that exact session when
+method suspended for the session's lifetime. Stop that exact session when
 the method exits. Invalidate late opens and make repeated stop requests safe.
 A pause or source failure can withdraw the prepared view before an
 `onDisappear` action reaches the model. The guarded sender can then reject

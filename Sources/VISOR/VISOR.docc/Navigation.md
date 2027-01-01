@@ -346,7 +346,13 @@ the `TabView`:
 
 ```swift
 struct AppRootView: View {
-  @State private var router = Router<AppScene>.preview(root: .home)
+  @State private var router = Self.makeRouter()
+
+  private static func makeRouter() -> Router<AppScene> {
+    let router = Router<AppScene>()
+    router.selectedRoot = .home
+    return router
+  }
 
   var body: some View {
     @Bindable var router = router
@@ -397,7 +403,13 @@ selection and place the selected branch's stack in the detail column:
 
 ```swift
 struct SplitAppRootView: View {
-  @State private var router = Router<AppScene>.preview(root: .home)
+  @State private var router = Self.makeRouter()
+
+  private static func makeRouter() -> Router<AppScene> {
+    let router = Router<AppScene>()
+    router.selectedRoot = .home
+    return router
+  }
 
   var body: some View {
     @Bindable var router = router

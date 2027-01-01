@@ -103,6 +103,7 @@ Both commands accept options before the paths:
 - `--exclude <pattern>`: skip paths matching a glob or path segment (repeatable).
 - `--only <rule[,rule...]>`: run only the named rule IDs (repeatable).
 - `--disable <rule[,rule...]>`: skip the named rule IDs (repeatable).
+- `--paths-file <file|->`: read newline-separated file or directory paths from a file or stdin.
 - `--list-rules`: print every rule ID, severity and mode (supports `--format json`).
 - `--version` / `--help`: print version or usage and exit.
 
@@ -138,7 +139,7 @@ The following **errors** fail the command in both modes.
 | `early-lazy-access` | A same-file extension connects a flat component's prepared inputs to an initialiser, persistent control or exposed helper |
 | `invalid-effect-capacity` | A serial queue receives a zero or negative integer literal for its capacity |
 | `serial-effect-self-dependency` | An operation on an unbounded serial queue waits for a new submission to the same queue |
-| `invalid-history-capacity` | `observe` receives a nonpositive integer literal for `maximumCommitCountPerAction` |
+| `invalid-history-capacity` | `observe` receives a zero or negative integer literal for `maximumCommitCountPerAction` |
 | `expect-before-perform-completes` | A test checks history on the same handle before its first `perform` or inside an active `perform` |
 | `nested-perform` | A test starts a second operation while the same handle is performing one |
 | `nested-observation-of-same-model` | A nested observation reuses the same model held in a visible `let` |
@@ -477,8 +478,7 @@ mutable storage, so `.sendable` is optional for these protocols.
 
 ## Documentation
 
-The DocC catalogue covers architecture, observation, testing, navigation, and
-deep linking.
+The hosted [DocC documentation](https://avdn-dev.github.io/VISOR/documentation/) covers architecture, observation, action bindings and effects, testing, linting, navigation, and deep linking.
 
 For upgrades, consult the [observation migration guide](MIGRATION_V11.md),
 [binding migration guide](MIGRATION_V12.md),

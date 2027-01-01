@@ -46,7 +46,7 @@ public macro LazyViewModel<VM: ViewModel>(
   observationPolicy: ObservationPolicy = .alwaysObserving,
 ) = #externalMacro(module: "VISORMacros", type: "LazyViewModelMacro")
 
-/// Guards the authored getter. The component macro supplies the first statement’s source position.
+/// Guards the authored getter. The component macro supplies the first statement's source position.
 @attached(body)
 public macro _PreparedViewBody(file: String = "", line: Int = 1, column: Int = 1) =
   #externalMacro(module: "VISORMacros", type: "PreparedViewBodyMacro")

@@ -119,4 +119,3 @@ from VISOR 11 are removed. Do not call or recreate them.
 - The four package products and deployment targets are unchanged.
 
 Validate controls, rejected writes and stored-field histories after migration.
-Hunch adoption is separate from the VISOR package change.

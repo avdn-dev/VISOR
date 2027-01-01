@@ -82,7 +82,7 @@ actor SyncService {
 }
 ```
 
-Publication is synchronous, so an actor can change its domain state and publish the matching snapshot without an intervening suspension. `currentSnapshot()` reads the channel's latest snapshot without opening a consumer session.
+Publication is synchronous, so an actor can change its domain state and publish the matching snapshot without an intervening suspension. Call `ObservationSource.currentSnapshot()` (for example `snapshots.currentSnapshot()` or `channel.source.currentSnapshot()`) to read the latest snapshot without opening a consumer session.
 
 Published values must be `Sendable` and must retain stable contents after publication. VISOR does not deep-copy a snapshot or detect mutable aliases hidden inside an otherwise `Sendable` value.
 
@@ -102,7 +102,7 @@ actor SyncService {
   func complete(revision: Int) {
     withMutableSync { sync in
       sync.revision = revision
-      sync.phase = .complete
+      sync.status = .complete
     }
   }
 }
@@ -121,7 +121,7 @@ several fields, the macro also generates a private
 ```swift
 withMutableSync { sync in
   sync.revision += 1
-  sync.phase = .complete
+  sync.status = .complete
 }
 ```
 
@@ -344,7 +344,7 @@ final class SyncViewModel {
 
 The outer class must explicitly spell `@MainActor`, `@Observable`, and `@ViewModel`. Its nested `State` is a plain `final class`, not an `@Observable` class. `@ViewModel` synthesises `let state: State` and `init(service:)` here, alongside State's MainActor Observation accessors, routed selectors, recipe, and factory.
 
-State fields may have declaration defaults or be assigned by a custom State initialiser. Source projections replace those placeholders during startup before a generated SwiftUI owner exposes content or `VISORTesting.observe` enters its body. See [State initialisation](Architecture.md#state-initialisation) for construction rules.
+State fields may have declaration defaults or be assigned by a custom State initialiser. Source projections replace those placeholders during startup before a generated SwiftUI owner exposes content or `VISORTesting.observe` enters its body. See <doc:Architecture#State-initialisation> for construction rules.
 
 ## Accepted declaration forms
 
@@ -436,7 +436,7 @@ authored initialisers require no special preparation. See
 
 `@LazyViewModel` mounts one structured observation owner for its ViewModel identity. It reconciles every baseline projection and immediate reaction before evaluating the prepared body, supervises the running source lanes, and requests cancellation and joined teardown when ownership ends.
 
-ViewModel retention, observation-session ownership, and producer ownership are separate lifetimes. Generated `@State` retains the ViewModel for the annotated view's SwiftUI structural identity. Within that identity, host State retains a lifetime object that owns the observation root task. The appearance task only starts that lifetime; its cancellation does not end observation. Reappearance restores a retained owner only while it holds the model’s current, non-releasing identity lease, then reconciles the current scene policy. A paused owner remains eligible; during restoration, rejected or released owners cannot displace the current owner. Restoration does not replace the model, restart healthy observation or clear infrastructure failures. Pausing or ending observation does not stop producer-owned channels or domain work; their owner manages that lifetime separately.
+ViewModel retention, observation-session ownership, and producer ownership are separate lifetimes. Generated `@State` retains the ViewModel for the annotated view's SwiftUI structural identity. Within that identity, host State retains a lifetime object that owns the observation root task. The appearance task only starts that lifetime; its cancellation does not end observation. Reappearance restores a retained owner only while it holds the model's current, non-releasing identity lease, then reconciles the current scene policy. A paused owner remains eligible; during restoration, rejected or released owners cannot displace the current owner. Restoration does not replace the model, restart healthy observation or clear infrastructure failures. Pausing or ending observation does not stop producer-owned channels or domain work; their owner manages that lifetime separately.
 
 Pushing another destination or switching tabs does not restart the retained
 screen's initial reactions. Its subscriptions remain active, so edits from

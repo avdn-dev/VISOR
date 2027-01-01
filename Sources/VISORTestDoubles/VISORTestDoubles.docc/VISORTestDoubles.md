@@ -6,9 +6,11 @@ VISOR production or testing runtimes.
 ## Overview
 
 Attach `@GenerateStub` or `@GenerateSpy` to a protocol. Generated peers preserve
-the protocol's access level and isolation. Use the `.sendable` trait only when
-the protocol is `Sendable`; the generated double then uses checked, lock-backed
-storage without holding its lock across asynchronous work.
+the protocol's access level and isolation. Explicitly `@MainActor` protocols may
+inherit `Sendable` with or without the `.sendable` trait and always retain
+`@MainActor` ownership without locks. Other `Sendable` protocols require
+the `.sendable` trait, which generates checked, lock-backed storage without
+holding its lock across asynchronous work.
 
 Spies record each call in `calls` and in per-method call counts and received
 arguments. Recording is not observable, so a spy called while its caller is

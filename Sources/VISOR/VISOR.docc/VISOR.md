@@ -43,14 +43,24 @@ There is no umbrella product. Import and link only the capabilities a target use
 - ``ViewModelOwnerCleanup``
 - ``Loadable``
 
+### Macros
+
+- ``ViewModel()``
+- ``LazyViewModel(_:observationPolicy:)``
+- ``Bound(source:)``
+- ``Bound(source:selecting:)``
+- ``Reaction(source:)``
+- ``Reaction(source:selecting:)``
+- ``StateBinding(_:)``
+
 ### Observation
 
-- [Observation](Observation.md)
+- <doc:Observation>
 - ``ObservationPolicy``
 
 ### Navigation
 
-- [Navigation](Navigation.md)
+- <doc:Navigation>
 - ``Router``
 - ``RouterHost``
 - ``RouterStack``
@@ -73,6 +83,7 @@ There is no umbrella product. Import and link only the capabilities a target use
 ### Action bindings and effects
 
 - <doc:BindingsAndEffects>
+- ``ViewModelBindings``
 - ``ActionCompletion``
 - ``LatestEffect``
 - ``SerialEffectQueue``
@@ -87,6 +98,7 @@ There is no umbrella product. Import and link only the capabilities a target use
 
 - ``OneShotLatch``
 
-### Testing
+### Testing and linting
 
-- [Testing](Testing.md)
+- <doc:Testing>
+- <doc:Linting>

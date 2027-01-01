@@ -146,13 +146,13 @@ the ordinary initialisers. Keep helpers that read these inputs private.
 Use `send` for ordinary events and generated bindings for edits. A model
 method can provide an immediate answer to a control or run in a SwiftUI
 task that owns cancellation. A retained method may keep the model alive.
-Direct calls bypass the sender’s readiness check. The model must still
+Direct calls bypass the sender's readiness check. The model must still
 validate its presentation and any result that arrives after suspension.
 
 Declare optional `pendingContent` and `failureContent` properties on the
 component. They can use ordinary inputs and local state. The first replaces
 the transparent placeholder during preparation. Use a view that mounts,
-such as `ProgressView()`. The `empty-pending-content` lint rule catches
+such as `ProgressView()`. The `empty-pending-content` lint rule (see <doc:Linting>) catches
 common empty branches. For fixed content, use `private static let` with a
 concrete `View` type, such as `private static let pendingContent = ProgressView()`,
 or extract a dedicated `View` struct when the placeholder has modifiers or
@@ -167,7 +167,7 @@ prepared body. When observation pauses, the host shows a transparent view.
 An optional `private func toolbar(_ status: Status) -> some ToolbarContent`
 stays on the host across phases. Its `status.state` is optional. Its
 `status.send` rejects actions while the owner is unavailable. A close button
-can always use SwiftUI’s native dismissal action.
+can always use SwiftUI's native dismissal action.
 
 The macro diagnoses visible early reads in the main declaration. The default
 `early-lazy-access` lint rule checks paths through extensions in the same
@@ -275,7 +275,7 @@ For the source-backed shape, `@ViewModel` generates:
 5. a grouped internal observation recipe for source-backed `@Bound` and `@Reaction` declarations; and
 6. a per-instance structured-owner identity token.
 
-Swift 6.2.4 can crash in release optimisation while synthesising destruction for these explicitly MainActor macro-expanded classes. VISOR emits inert `deinit {}` declarations for the ViewModel and State when the user has not written an unconditional deinitialiser. A user-authored unconditional `deinit` is preserved. Conditional deinitialiser declarations are diagnosed because the macro cannot safely guarantee the workaround on every build path.
+Swift 6.2 release optimisation can crash while synthesising destruction for these explicitly MainActor macro-expanded classes. VISOR emits inert `deinit {}` declarations for the ViewModel and State when the user has not written an unconditional deinitialiser. A user-authored unconditional `deinit` is preserved. Conditional deinitialiser declarations are diagnosed because the macro cannot safely guarantee the workaround on every build path.
 
 ### State initialisation
 
@@ -372,7 +372,7 @@ private func statusChanged(_ status: Status) async {
 }
 ```
 
-Declarations selecting the same source share one subscription and coherent revision lane. At startup, all baseline projections run before any immediate reaction. See [Observation](Observation.md) for the full source contract and deliberate polling/delay boundaries.
+Declarations selecting the same source share one subscription and coherent revision lane. At startup, all baseline projections run before any immediate reaction. See <doc:Observation> for the full source contract and deliberate polling/delay boundaries.
 
 ## Interactors
 

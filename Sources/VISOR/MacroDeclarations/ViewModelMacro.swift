@@ -29,11 +29,11 @@
 /// @ViewModel
 /// final class ItemsViewModel {
 ///   final class State {
-///     var items: Loadable<[Item], ItemLoadFailure> = .loading
+///     private(set) var items: Loadable<[Item], ItemLoadFailure> = .loading
 ///     @Bound(
 ///       source: \ItemsViewModel.service.source,
 ///       selecting: \ItemsSnapshot.isAuthenticated)
-///     var isAuthenticated = false
+///     private(set) var isAuthenticated = false
 ///   }
 ///
 ///   enum Action {
