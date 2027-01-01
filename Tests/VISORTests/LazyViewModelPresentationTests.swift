@@ -556,6 +556,7 @@ extension LazyViewModelPresentationTests {
     })
     let retained = NSHostingView(rootView: AnyView(content))
     retained.frame = NSRect(x: 0, y: 0, width: 320, height: 240)
+    _ = NSApplication.shared
     let window = NSWindow(
       contentRect: retained.frame,
       styleMask: [.titled],
@@ -633,6 +634,7 @@ extension LazyViewModelPresentationTests {
     let hostingView = NSHostingView(rootView: PauseBindingsHost(phase: phase, capture: capture)
       .environment(PresentationModel.Factory { model }))
     hostingView.frame = NSRect(x: 0, y: 0, width: 320, height: 200)
+    _ = NSApplication.shared
     let window = NSWindow(
       contentRect: hostingView.frame,
       styleMask: [.titled],

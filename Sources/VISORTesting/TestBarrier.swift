@@ -1,3 +1,5 @@
+import os
+
 // MARK: - TestBarrier
 
 /// A one-shot rendezvous that releases every participant after the expected arrivals.
@@ -12,8 +14,13 @@ public actor TestBarrier {
 
   // MARK: Public
 
-  public private(set) var arrivalCount = 0
-  public private(set) var isOpen = false
+  public var arrivalCount: Int {
+    lock.withLock { $0.arrivalCount }
+  }
+
+  public var isOpen: Bool {
+    lock.withLock { $0.isOpen }
+  }
 
   /// Records an arrival and waits for every expected participant.
   ///
@@ -25,36 +32,63 @@ public actor TestBarrier {
   ///   the barrier opens.
   public func arriveAndWait() async throws(CancellationError) {
     guard !Task.isCancelled else { throw CancellationError() }
-    guard !isOpen else { return }
 
-    arrivalCount += 1
-    resumeArrivalWaiters()
-    if arrivalCount == participantCount {
-      isOpen = true
-      let continuations = participantWaiters.map(\.continuation)
-      participantWaiters.removeAll()
-      for continuation in continuations {
-        continuation.resume(returning: .success(()))
-      }
-      return
-    }
-
-    let waiterID = makeWaiterID()
+    let waiterID = nextWaiterID()
     let result = await withTaskCancellationHandler {
       await withCheckedContinuation { (continuation: WaitContinuation) in
-        guard !Task.isCancelled else {
-          continuation.resume(returning: .failure(CancellationError()))
-          return
+        let action: ArrivalAction = lock.withLock { state in
+          guard !Task.isCancelled else { return .cancelled }
+          guard !state.isOpen else { return .alreadyOpen }
+
+          state.arrivalCount += 1
+          let readyArrivals = state.takeReadyArrivalContinuations()
+          if state.arrivalCount == participantCount {
+            state.isOpen = true
+            let readyParticipants = state.participantWaiters.map(\.continuation)
+            state.participantWaiters.removeAll()
+            return .opened(
+              participants: readyParticipants,
+              arrivals: readyArrivals,
+            )
+          }
+
+          state.participantWaiters.append(ParticipantWaiter(
+            id: waiterID,
+            continuation: continuation,
+          ))
+          return .waiting(arrivals: readyArrivals)
         }
-        participantWaiters.append(ParticipantWaiter(
-          id: waiterID,
-          continuation: continuation,
-        ))
+
+        switch action {
+        case .cancelled:
+          continuation.resume(returning: .failure(CancellationError()))
+
+        case .alreadyOpen:
+          continuation.resume(returning: .success(()))
+
+        case .opened(let participants, let arrivals):
+          for arrival in arrivals {
+            arrival.resume(returning: .success(()))
+          }
+          for participant in participants {
+            participant.resume(returning: .success(()))
+          }
+          continuation.resume(returning: .success(()))
+
+        case .waiting(let arrivals):
+          for arrival in arrivals {
+            arrival.resume(returning: .success(()))
+          }
+        }
       }
     } onCancel: {
-      Task {
-        await self.cancelParticipantWaiter(waiterID)
+      let continuation: WaitContinuation? = lock.withLock { state in
+        guard let index = state.participantWaiters.firstIndex(where: { $0.id == waiterID }) else {
+          return nil
+        }
+        return state.participantWaiters.remove(at: index).continuation
       }
+      continuation?.resume(returning: .failure(CancellationError()))
     }
     return try result.get()
   }
@@ -66,27 +100,49 @@ public actor TestBarrier {
   public func waitUntilArrived(
     count expectedCount: Int
   ) async throws(CancellationError) {
+    try await waitUntilArrived(count: expectedCount, onRegistered: nil)
+  }
+
+  // MARK: Internal
+
+  func waitUntilArrived(
+    count expectedCount: Int,
+    onRegistered: (@Sendable () -> Void)?,
+  ) async throws(CancellationError) {
     precondition(expectedCount > 0 && expectedCount <= participantCount)
     guard !Task.isCancelled else { throw CancellationError() }
-    guard arrivalCount < expectedCount else { return }
 
-    let waiterID = makeWaiterID()
+    let waiterID = nextWaiterID()
     let result = await withTaskCancellationHandler {
       await withCheckedContinuation { (continuation: WaitContinuation) in
-        guard !Task.isCancelled else {
-          continuation.resume(returning: .failure(CancellationError()))
-          return
+        let registration: WaitRegistration = lock.withLock { state in
+          guard !Task.isCancelled else { return .cancelled }
+          guard state.arrivalCount < expectedCount else { return .ready }
+          state.arrivalWaiters.append(ArrivalWaiter(
+            id: waiterID,
+            expectedCount: expectedCount,
+            continuation: continuation,
+          ))
+          return .waiting
         }
-        arrivalWaiters.append(ArrivalWaiter(
-          id: waiterID,
-          expectedCount: expectedCount,
-          continuation: continuation,
-        ))
+
+        switch registration {
+        case .waiting:
+          onRegistered?()
+        case .ready:
+          continuation.resume(returning: .success(()))
+        case .cancelled:
+          continuation.resume(returning: .failure(CancellationError()))
+        }
       }
     } onCancel: {
-      Task {
-        await self.cancelArrivalWaiter(waiterID)
+      let continuation: WaitContinuation? = lock.withLock { state in
+        guard let index = state.arrivalWaiters.firstIndex(where: { $0.id == waiterID }) else {
+          return nil
+        }
+        return state.arrivalWaiters.remove(at: index).continuation
       }
+      continuation?.resume(returning: .failure(CancellationError()))
     }
     return try result.get()
   }
@@ -96,50 +152,53 @@ public actor TestBarrier {
   private typealias WaitContinuation = CheckedContinuation<WaitResult, Never>
   private typealias WaitResult = Result<Void, CancellationError>
 
-  private struct ParticipantWaiter {
+  private struct ParticipantWaiter: Sendable {
     let id: Int
     let continuation: WaitContinuation
   }
 
-  private struct ArrivalWaiter {
+  private struct ArrivalWaiter: Sendable {
     let id: Int
     let expectedCount: Int
     let continuation: WaitContinuation
   }
 
+  private struct State: Sendable {
+    var arrivalCount = 0
+    var isOpen = false
+    var nextWaiterID = 1
+    var participantWaiters = [ParticipantWaiter]()
+    var arrivalWaiters = [ArrivalWaiter]()
+
+    mutating func takeReadyArrivalContinuations() -> [WaitContinuation] {
+      let ready = arrivalWaiters
+        .filter { arrivalCount >= $0.expectedCount }
+        .map(\.continuation)
+      arrivalWaiters.removeAll { arrivalCount >= $0.expectedCount }
+      return ready
+    }
+  }
+
+  private enum ArrivalAction {
+    case cancelled
+    case alreadyOpen
+    case opened(participants: [WaitContinuation], arrivals: [WaitContinuation])
+    case waiting(arrivals: [WaitContinuation])
+  }
+
+  private enum WaitRegistration {
+    case waiting
+    case ready
+    case cancelled
+  }
+
   private let participantCount: Int
-  private var nextWaiterID = 1
-  private var participantWaiters = [ParticipantWaiter]()
-  private var arrivalWaiters = [ArrivalWaiter]()
+  private let lock = OSAllocatedUnfairLock(initialState: State())
 
-  private func makeWaiterID() -> Int {
-    defer { nextWaiterID += 1 }
-    return nextWaiterID
-  }
-
-  private func cancelParticipantWaiter(_ waiterID: Int) {
-    guard let index = participantWaiters.firstIndex(where: { $0.id == waiterID }) else {
-      return
-    }
-    participantWaiters.remove(at: index).continuation.resume(
-      returning: .failure(CancellationError())
-    )
-  }
-
-  private func cancelArrivalWaiter(_ waiterID: Int) {
-    guard let index = arrivalWaiters.firstIndex(where: { $0.id == waiterID }) else {
-      return
-    }
-    arrivalWaiters.remove(at: index).continuation.resume(
-      returning: .failure(CancellationError())
-    )
-  }
-
-  private func resumeArrivalWaiters() {
-    let readyWaiters = arrivalWaiters.filter { arrivalCount >= $0.expectedCount }
-    arrivalWaiters.removeAll { arrivalCount >= $0.expectedCount }
-    for waiter in readyWaiters {
-      waiter.continuation.resume(returning: .success(()))
+  private func nextWaiterID() -> Int {
+    lock.withLock { state in
+      defer { state.nextWaiterID += 1 }
+      return state.nextWaiterID
     }
   }
 }

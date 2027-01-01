@@ -283,23 +283,15 @@ public struct ViewModelStateFieldMacro: AccessorMacro, PeerMacro {
       """
     let setter: AccessorDeclSyntax = """
       set {
-        guard _visorMutationRecorder != nil else {
-          if _visorShouldNotifyObservers(_\(raw: name), newValue) {
-            withMutation(keyPath: \\.\(raw: name)) {
-              _\(raw: name) = newValue
-            }
-          } else {
-            _\(raw: name) = newValue
-          }
-          return
-        }
-
         if _visorShouldNotifyObservers(_\(raw: name), newValue) {
           withMutation(keyPath: \\.\(raw: name)) {
             _\(raw: name) = newValue
           }
         } else {
           _\(raw: name) = newValue
+        }
+        guard _visorMutationRecorder != nil else {
+          return
         }
         let resultingValue = _\(raw: name)
         _visorRecordMutation(

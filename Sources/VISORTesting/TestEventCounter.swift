@@ -43,6 +43,15 @@ public final class TestEventCounter: Sendable {
   public func wait(
     untilEventCount expectedCount: Int
   ) async throws(CancellationError) {
+    try await wait(untilEventCount: expectedCount, onRegistered: nil)
+  }
+
+  // MARK: Internal
+
+  func wait(
+    untilEventCount expectedCount: Int,
+    onRegistered: (@Sendable () -> Void)?,
+  ) async throws(CancellationError) {
     precondition(expectedCount > 0)
 
     let waiterID = lock.withLock { state in
@@ -64,7 +73,7 @@ public final class TestEventCounter: Sendable {
 
         switch registration {
         case .waiting:
-          break
+          onRegistered?()
         case .ready:
           continuation.resume(returning: .success(()))
         case .cancelled:

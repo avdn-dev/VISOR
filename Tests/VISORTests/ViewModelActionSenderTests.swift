@@ -259,7 +259,7 @@ private struct SkipSenderRow: View {
 
 // MARK: - ViewModelActionSenderTests
 
-@Suite("View model action sender")
+@Suite("View model action sender", .serialized)
 @MainActor
 struct ViewModelActionSenderTests {
 
@@ -302,6 +302,7 @@ struct ViewModelActionSenderTests {
     let hostingView = NSHostingView(rootView: PauseHost(phase: phase, capture: capture)
       .environment(PauseModel.Factory { model }))
     hostingView.frame = NSRect(x: 0, y: 0, width: 320, height: 200)
+    _ = NSApplication.shared
     let window = NSWindow(contentRect: hostingView.frame, styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = hostingView

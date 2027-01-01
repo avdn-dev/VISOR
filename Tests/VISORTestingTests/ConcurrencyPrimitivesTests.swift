@@ -1,5 +1,5 @@
 import Testing
-import VISORTesting
+@testable import VISORTesting
 
 // MARK: - ControlledOperationError
 
@@ -130,6 +130,61 @@ struct ConcurrencyPrimitivesTests {
     // Then
     #expect(await task.value == false)
     try await operation.waitUntilFinished()
+  }
+
+  @Test @MainActor
+  func `A pre-cancelled cooperative invocation resolves with its cancellation result even if queued`() async throws {
+    // Given
+    let operation = ControllableOperation<Int, CancellationError>()
+    let invocation = operation.prepare()
+    operation.resolve(invocation, with: .success(99))
+    let gate = TestEventCounter()
+    let task = Task {
+      do {
+        try await gate.wait()
+      } catch is CancellationError { }
+      return try await operation.run(
+        invocation,
+        onCancellation: .failure(CancellationError()),
+      )
+    }
+
+    // When
+    task.cancel()
+    gate.record()
+
+    // Then
+    await #expect(throws: CancellationError.self) {
+      try await task.value
+    }
+    #expect(operation.startedCount == 1)
+    #expect(operation.cancelledCount == 1)
+    #expect(operation.finishedCount == 1)
+  }
+
+  @Test @MainActor
+  func `A pre-cancelled non-cooperative invocation returns a queued result and records cancellation`() async throws {
+    // Given
+    let operation = ControllableOperation<Int, ControlledOperationError>()
+    let invocation = operation.prepare()
+    operation.resolve(invocation, with: .success(42))
+    let gate = TestEventCounter()
+    let task = Task {
+      do {
+        try await gate.wait()
+      } catch is CancellationError { }
+      return try await operation.run(invocation)
+    }
+
+    // When
+    task.cancel()
+    gate.record()
+
+    // Then
+    #expect(try await task.value == 42)
+    #expect(operation.startedCount == 1)
+    #expect(operation.cancelledCount == 1)
+    #expect(operation.finishedCount == 1)
   }
 
   @Test @MainActor
@@ -266,13 +321,13 @@ struct ConcurrencyPrimitivesTests {
   func `A cancelled event counter wait is removed without poisoning the counter`() async throws {
     // Given
     let counter = TestEventCounter()
-    let waitStarted = TestEventCounter()
+    let waiterRegistered = TestEventCounter()
     let waiter = Task {
-      waitStarted.record()
-      try await counter.wait()
+      try await counter.wait(untilEventCount: 1) {
+        waiterRegistered.record()
+      }
     }
-    try await waitStarted.wait()
-    await Task.yield()
+    try await waiterRegistered.wait()
 
     // When
     waiter.cancel()
@@ -342,13 +397,13 @@ struct ConcurrencyPrimitivesTests {
   func `A cancelled arrival observer does not poison later barrier use`() async throws {
     // Given
     let barrier = TestBarrier(participantCount: 1)
-    let waitStarted = TestEventCounter()
+    let observerRegistered = TestEventCounter()
     let observer = Task {
-      waitStarted.record()
-      try await barrier.waitUntilArrived(count: 1)
+      try await barrier.waitUntilArrived(count: 1) {
+        observerRegistered.record()
+      }
     }
-    try await waitStarted.wait()
-    await Task.yield()
+    try await observerRegistered.wait()
 
     // When
     observer.cancel()
@@ -363,5 +418,29 @@ struct ConcurrencyPrimitivesTests {
 
     // Then
     #expect(await barrier.isOpen)
+  }
+
+  @Test
+  func `A pre-cancelled barrier arrival leaves the barrier unchanged`() async throws {
+    // Given
+    let barrier = TestBarrier(participantCount: 2)
+    let gate = TestEventCounter()
+    let cancelledParticipant = Task {
+      do {
+        try await gate.wait()
+      } catch is CancellationError { }
+      try await barrier.arriveAndWait()
+    }
+
+    // When
+    cancelledParticipant.cancel()
+    gate.record()
+
+    // Then
+    await #expect(throws: CancellationError.self) {
+      try await cancelledParticipant.value
+    }
+    #expect(await barrier.arrivalCount == 0)
+    #expect(await !barrier.isOpen)
   }
 }

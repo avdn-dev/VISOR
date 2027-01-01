@@ -801,34 +801,46 @@ nonisolated package enum _ObservationRuntime {
     let groups = stableGroups(sources, by: \.groupID) { index, source in
       IndexedSource(index: index, source: source)
     }
-    let resolved = OSAllocatedUnfairLock(
-      initialState: [PreparedResult]()
-    )
+    var resolved = [PreparedResult]()
+    resolved.reserveCapacity(sources.count)
 
     do {
       for entries in groups {
         try Task.checkCancellation()
         guard let group = entries.first?.source.group else { continue }
-        try group.withLock {
-          for entry in entries {
-            try entry.source.validatePrepareLocked()
+        let outcome: PrepareGroupOutcome = group.withLock {
+          do {
+            for entry in entries {
+              try entry.source.validatePrepareLocked()
+            }
+          } catch {
+            return PrepareGroupOutcome(results: [], failure: error)
           }
-          for entry in entries {
-            try Task.checkCancellation()
-            let observation = try entry.source.prepareLocked()
-            resolved.withLock {
-              $0.append(
+          var batch = [PreparedResult]()
+          batch.reserveCapacity(entries.count)
+          do {
+            for entry in entries {
+              try Task.checkCancellation()
+              let observation = try entry.source.prepareLocked()
+              batch.append(
                 PreparedResult(
                   index: entry.index,
                   observation: observation,
                 )
               )
             }
+            return PrepareGroupOutcome(results: batch, failure: nil)
+          } catch {
+            return PrepareGroupOutcome(results: batch, failure: error)
           }
+        }
+        resolved.append(contentsOf: outcome.results)
+        if let failure = outcome.failure {
+          throw failure
         }
       }
 
-      let ordered = resolved.withLock { $0.sorted { $0.index < $1.index } }
+      let ordered = resolved.sorted { $0.index < $1.index }
       guard ordered.count == sources.count else {
         throw _ObservationSourceFailure.protocolViolation(
           "The grouped source preparation returned an incomplete result"
@@ -836,7 +848,7 @@ nonisolated package enum _ObservationRuntime {
       }
       return ordered.map(\.observation)
     } catch {
-      for result in resolved.withLock({ $0 }) {
+      for result in resolved {
         result.observation._visorCancel()
       }
       throw error
@@ -861,47 +873,69 @@ nonisolated package enum _ObservationRuntime {
     ) { index, subscription in
       IndexedSubscription(index: index, subscription: subscription)
     }
-    let checkpointResults = OSAllocatedUnfairLock(
-      initialState: [CheckpointResult]()
-    )
-    let resumptions = OSAllocatedUnfairLock(
-      initialState: [_AnyDeliveryResumption]()
-    )
+    var checkpointResults = [CheckpointResult]()
+    checkpointResults.reserveCapacity(subscriptions.count)
+    var resumptions = [_AnyDeliveryResumption]()
 
     do {
       for entries in groups {
         try Task.checkCancellation()
         guard let group = entries.first?.subscription.group else { continue }
-        try group.withLock {
-          for entry in entries {
-            try entry.subscription.validateCheckpointLockedOperation()
+        let outcome: CheckpointGroupOutcome = group.withLock {
+          do {
+            for entry in entries {
+              try entry.subscription.validateCheckpointLockedOperation()
+            }
+          } catch {
+            return CheckpointGroupOutcome(
+              checkpoints: [],
+              resumptions: [],
+              failure: error,
+            )
           }
-          for entry in entries {
-            try Task.checkCancellation()
-            let (checkpoint, resumption) = try entry.subscription
-              .checkpointLockedOperation()
-            checkpointResults.withLock {
-              $0.append(
+          var batchCheckpoints = [CheckpointResult]()
+          batchCheckpoints.reserveCapacity(entries.count)
+          var batchResumptions = [_AnyDeliveryResumption]()
+          do {
+            for entry in entries {
+              try Task.checkCancellation()
+              let (checkpoint, resumption) = try entry.subscription
+                .checkpointLockedOperation()
+              batchCheckpoints.append(
                 CheckpointResult(
                   index: entry.index,
                   checkpoint: checkpoint,
                 )
               )
+              if let resumption {
+                batchResumptions.append(resumption)
+              }
             }
-            if let resumption {
-              resumptions.withLock { $0.append(resumption) }
-            }
+            return CheckpointGroupOutcome(
+              checkpoints: batchCheckpoints,
+              resumptions: batchResumptions,
+              failure: nil,
+            )
+          } catch {
+            return CheckpointGroupOutcome(
+              checkpoints: batchCheckpoints,
+              resumptions: batchResumptions,
+              failure: error,
+            )
           }
+        }
+        checkpointResults.append(contentsOf: outcome.checkpoints)
+        resumptions.append(contentsOf: outcome.resumptions)
+        if let failure = outcome.failure {
+          throw failure
         }
       }
 
-      for resumption in resumptions.withLock({ $0 }) {
+      for resumption in resumptions {
         resumption.resumeValue()
       }
 
-      let ordered = checkpointResults.withLock {
-        $0.sorted { $0.index < $1.index }
-      }
+      let ordered = checkpointResults.sorted { $0.index < $1.index }
       guard ordered.count == subscriptions.count else {
         throw _ObservationSourceFailure.protocolViolation(
           "The grouped checkpoint returned an incomplete result"
@@ -909,7 +943,7 @@ nonisolated package enum _ObservationRuntime {
       }
       return ordered.map(\.checkpoint)
     } catch {
-      for resumption in resumptions.withLock({ $0 }) {
+      for resumption in resumptions {
         resumption.resumeCancellation()
       }
       for subscription in subscriptions {
@@ -945,27 +979,36 @@ nonisolated package enum _ObservationRuntime {
     let groups = stableGroups(checkpoints, by: \.groupID) { _, checkpoint in
       checkpoint
     }
-    let outcomes = OSAllocatedUnfairLock(
-      initialState: [_AnyResumeOutcome]()
-    )
+    var outcomes = [_AnyResumeOutcome]()
+    outcomes.reserveCapacity(checkpoints.count)
 
     do {
       for entries in groups {
         try Task.checkCancellation()
         guard let group = entries.first?.group else { continue }
-        try group.withLock {
-          for checkpoint in entries {
-            try Task.checkCancellation()
-            let outcome = try checkpoint.resumeLockedOperation()
-            outcomes.withLock { $0.append(outcome) }
+        let groupOutcome: ResumeGroupOutcome = group.withLock {
+          var batch = [_AnyResumeOutcome]()
+          batch.reserveCapacity(entries.count)
+          do {
+            for checkpoint in entries {
+              try Task.checkCancellation()
+              batch.append(try checkpoint.resumeLockedOperation())
+            }
+            return ResumeGroupOutcome(outcomes: batch, failure: nil)
+          } catch {
+            return ResumeGroupOutcome(outcomes: batch, failure: error)
           }
         }
+        outcomes.append(contentsOf: groupOutcome.outcomes)
+        if let failure = groupOutcome.failure {
+          throw failure
+        }
       }
-      for outcome in outcomes.withLock({ $0 }) {
+      for outcome in outcomes {
         outcome.resumeValueAfterUnlock()
       }
     } catch {
-      for outcome in outcomes.withLock({ $0 }) {
+      for outcome in outcomes {
         outcome.resumeCancellationAfterUnlock()
       }
       for checkpoint in checkpoints {
@@ -987,9 +1030,25 @@ nonisolated package enum _ObservationRuntime {
     let observation: _AnyPreparedObservation
   }
 
+  private struct PrepareGroupOutcome: Sendable {
+    let results: [PreparedResult]
+    let failure: (any Error)?
+  }
+
   private struct CheckpointResult: Sendable {
     let index: Int
     let checkpoint: _AnyObservationCheckpoint
+  }
+
+  private struct CheckpointGroupOutcome: Sendable {
+    let checkpoints: [CheckpointResult]
+    let resumptions: [_AnyDeliveryResumption]
+    let failure: (any Error)?
+  }
+
+  private struct ResumeGroupOutcome: Sendable {
+    let outcomes: [_AnyResumeOutcome]
+    let failure: (any Error)?
   }
 
   private struct IndexedSubscription: Sendable {
@@ -1069,6 +1128,14 @@ nonisolated private struct _ResumeOutcome<Value: Sendable>: Sendable {
 nonisolated private struct _PublicationSuccess<Value: Sendable>: Sendable {
   let resumptions: [_NextResumption<Value>]
   let retiredEnvelope: _ObservationEnvelope<Value>
+}
+
+// MARK: - _PublicationOutcome
+
+nonisolated private enum _PublicationOutcome<Value: Sendable>: Sendable {
+  case published(_PublicationSuccess<Value>)
+  case revisionExhausted
+  case alreadyTerminated
 }
 
 // MARK: - _TerminationResumptions
@@ -1184,12 +1251,12 @@ nonisolated private final class _ObservationCore<Value: Sendable>: Sendable {
     let outcome = withExtendedLifetime(snapshot) {
       group.withLock {
         lock.withLock {
-          state -> Result<_PublicationSuccess<Value>, _ObservationSourceFailure> in
-          if let terminalFailure = state.terminalFailure {
-            return .failure(terminalFailure)
+          state -> _PublicationOutcome<Value> in
+          if state.terminalFailure != nil {
+            return .alreadyTerminated
           }
           guard state.current.revision < .max else {
-            return .failure(.revisionExhausted)
+            return .revisionExhausted
           }
 
           let retiredEnvelope = state.current
@@ -1200,7 +1267,7 @@ nonisolated private final class _ObservationCore<Value: Sendable>: Sendable {
             snapshot: snapshot,
           )
 
-          return .success(
+          return .published(
             _PublicationSuccess(
               resumptions: deliverLatestWherePossible(in: &state),
               retiredEnvelope: retiredEnvelope,
@@ -1211,18 +1278,18 @@ nonisolated private final class _ObservationCore<Value: Sendable>: Sendable {
     }
 
     switch outcome {
-    case .success(let success):
+    case .published(let success):
       withExtendedLifetime(success.retiredEnvelope) {
         resume(success.resumptions)
       }
 
-    case .failure(.revisionExhausted):
+    case .revisionExhausted:
       terminate(with: .revisionExhausted)
 
-    case .failure(let failure):
+    case .alreadyTerminated:
       // Observation infrastructure must not infect a valid production
-      // mutation. Existing sessions see the failure already latched below.
-      terminate(with: failure)
+      // mutation. Existing sessions already see the latched terminal failure.
+      break
     }
   }
 

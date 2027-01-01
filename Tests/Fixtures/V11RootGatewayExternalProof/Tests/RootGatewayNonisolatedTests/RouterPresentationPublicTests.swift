@@ -4,36 +4,43 @@ import Testing
 import VISOR
 
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .timeLimit(.minutes(1)))
 struct RouterPresentationPublicTests {
 
   // MARK: Internal
 
   @Test(arguments: [false, true], [false, true])
-  func `A mounted owner ends its sheet once`(useStack: Bool, removeOwner: Bool) async throws {
+  func `A mounted owner ends its sheet once`(useStack: Bool, removeOwner: Bool) async {
     _ = NSApplication.shared
     let router = Router<Scene>()
-    var ready = false
-    var sheetAppeared = false
-    var pushed = false
+    let ready = OneShotLatch<Void>()
+    let sheetAppeared = OneShotLatch<Void>()
+    let pushed = OneShotLatch<Void>()
+    let sheetEnded = OneShotLatch<Scene.Sheet>()
     var ended = [Scene.Sheet]()
     let root =
       if useStack {
         AnyView(RouterStack(
           router: router,
-          onSheetPresentationEnded: { ended.append($0) },
-          pushContent: { _ in Text("Detail").onAppear { pushed = true } },
-          sheetContent: { _ in Text("Editor").onAppear { sheetAppeared = true } },
+          onSheetPresentationEnded: {
+            ended.append($0)
+            sheetEnded.resolve($0)
+          },
+          pushContent: { _ in Text("Detail").onAppear { pushed.resolve(()) } },
+          sheetContent: { _ in Text("Editor").onAppear { sheetAppeared.resolve(()) } },
           fullScreenContent: { _ in EmptyView() },
-        ) { Text("Root").onAppear { ready = true } })
+        ) { Text("Root").onAppear { ready.resolve(()) } })
       } else {
         AnyView(RouterHost(
           router: router,
-          onSheetPresentationEnded: { ended.append($0) },
-          pushContent: { _ in Text("Detail").onAppear { pushed = true } },
-          sheetContent: { _ in Text("Editor").onAppear { sheetAppeared = true } },
+          onSheetPresentationEnded: {
+            ended.append($0)
+            sheetEnded.resolve($0)
+          },
+          pushContent: { _ in Text("Detail").onAppear { pushed.resolve(()) } },
+          sheetContent: { _ in Text("Editor").onAppear { sheetAppeared.resolve(()) } },
           fullScreenContent: { _ in EmptyView() },
-        ) { Text("Root").onAppear { ready = true } })
+        ) { Text("Root").onAppear { ready.resolve(()) } })
       }
     let view = NSHostingView(rootView: root)
     let window = NSWindow(
@@ -49,11 +56,11 @@ struct RouterPresentationPublicTests {
       window.contentView = nil
       window.close()
     }
-    try await wait { ready }
+    await ready.wait()
     #expect(router.present(sheet: .editor))
-    try await wait { sheetAppeared }
+    await sheetAppeared.wait()
     #expect(router.push(.detail))
-    try await wait { pushed }
+    await pushed.wait()
     #expect(ended.isEmpty)
     if removeOwner {
       view.rootView = AnyView(EmptyView())
@@ -61,7 +68,9 @@ struct RouterPresentationPublicTests {
     } else {
       #expect(router.dismissSheet())
     }
-    try await wait { ended == [.editor] }
+    let endedSheet = await sheetEnded.wait()
+    #expect(endedSheet == .editor)
+    #expect(ended == [.editor])
     #expect(router.presentingSheet == nil)
     view.rootView = AnyView(EmptyView())
     view.layoutSubtreeIfNeeded()
@@ -79,14 +88,6 @@ struct RouterPresentationPublicTests {
         rawValue
       }
     }
-  }
-
-  private func wait(_ condition: () -> Bool) async throws {
-    for _ in 0..<500 {
-      if condition() { return }
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    #expect(condition())
   }
 
 }

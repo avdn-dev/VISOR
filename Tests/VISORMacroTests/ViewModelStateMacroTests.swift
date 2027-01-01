@@ -240,23 +240,15 @@ struct ViewModelStateMacroTests {
               return _count
             }
             set {
-              guard _visorMutationRecorder != nil else {
-                if _visorShouldNotifyObservers(_count, newValue) {
-                  withMutation(keyPath: \\.count) {
-                    _count = newValue
-                  }
-                } else {
-                  _count = newValue
-                }
-                return
-              }
-
               if _visorShouldNotifyObservers(_count, newValue) {
                 withMutation(keyPath: \\.count) {
                   _count = newValue
                 }
               } else {
                 _count = newValue
+              }
+              guard _visorMutationRecorder != nil else {
+                return
               }
               let resultingValue = _count
               _visorRecordMutation(

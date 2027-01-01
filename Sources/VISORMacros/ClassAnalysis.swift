@@ -1,12 +1,5 @@
 import SwiftSyntax
 
-extension StructDeclSyntax {
-  var hasContentProperty: Bool {
-    hasMemberNamed("content")
-  }
-
-}
-
 extension DeclGroupSyntax {
   func hasMemberNamed(_ name: String) -> Bool {
     firstMemberName(in: [name]) != nil

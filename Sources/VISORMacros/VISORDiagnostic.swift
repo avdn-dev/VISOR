@@ -1,19 +1,14 @@
 import SwiftDiagnostics
 
 enum VISORDiagnostic: DiagnosticMessage {
-  case missingContent(macroName: String)
   case notAClass
   case notAStruct(macroName: String)
-  case missingArguments(macroName: String)
-  case missingSelfSuffix(macroName: String)
   case missingObservable
   case missingState
   case actionWithoutHandle
   case handleWrongLabel
   case stateClassNotFinal
   case viewModelRequiresFinal
-  case lazyViewModelStateAliasCollision
-  case lazyViewModelPresentationPairRequired
   case viewModelRequiresMainActor
   case viewModelRequiresStableState
   case viewModelRequiresInitialisation
@@ -30,20 +25,11 @@ enum VISORDiagnostic: DiagnosticMessage {
 
   var message: String {
     switch self {
-    case .missingContent(let macroName):
-      "@\(macroName) requires: var content: some View"
-
     case .notAClass:
       "@ViewModel can only be applied to classes"
 
     case .notAStruct(let macroName):
       "@\(macroName) can only be applied to structs"
-
-    case .missingArguments(let macroName):
-      "@\(macroName) requires (ViewModel.self) argument"
-
-    case .missingSelfSuffix(let macroName):
-      "@\(macroName) argument must use .self suffix (e.g., MyViewModel.self)"
 
     case .missingObservable:
       "@ViewModel requires @Observable on the class to enable observation tracking"
@@ -62,12 +48,6 @@ enum VISORDiagnostic: DiagnosticMessage {
 
     case .viewModelRequiresFinal:
       "@ViewModel requires a final class; share behaviour through composition instead of inheritance"
-
-    case .lazyViewModelStateAliasCollision:
-      "@LazyViewModel could not generate 'state' because this view already declares a member named 'state'; use viewModel.state or rename the existing member"
-
-    case .lazyViewModelPresentationPairRequired:
-      "@LazyViewModel custom presentation requires both 'pending' and 'failure' views"
 
     case .viewModelRequiresMainActor:
       "@ViewModel requires the class to be explicitly @MainActor"
@@ -109,19 +89,14 @@ enum VISORDiagnostic: DiagnosticMessage {
   var diagnosticID: MessageID {
     let id =
       switch self {
-      case .missingContent: "missingContent"
       case .notAClass: "notAClass"
       case .notAStruct: "notAStruct"
-      case .missingArguments: "missingArguments"
-      case .missingSelfSuffix: "missingSelfSuffix"
       case .missingObservable: "missingObservable"
       case .missingState: "missingState"
       case .actionWithoutHandle: "actionWithoutHandle"
       case .handleWrongLabel: "handleWrongLabel"
       case .stateClassNotFinal: "stateClassNotFinal"
       case .viewModelRequiresFinal: "viewModelRequiresFinal"
-      case .lazyViewModelStateAliasCollision: "lazyViewModelStateAliasCollision"
-      case .lazyViewModelPresentationPairRequired: "lazyViewModelPresentationPairRequired"
       case .viewModelRequiresMainActor: "viewModelRequiresMainActor"
       case .viewModelRequiresStableState: "viewModelRequiresStableState"
       case .viewModelRequiresInitialisation: "viewModelRequiresInitialisation"
@@ -138,11 +113,6 @@ enum VISORDiagnostic: DiagnosticMessage {
   }
 
   var severity: DiagnosticSeverity {
-    switch self {
-    case .lazyViewModelStateAliasCollision:
-      .warning
-    default:
-      .error
-    }
+    .error
   }
 }

@@ -141,9 +141,9 @@ struct JournalPolicyTests {
         infrastructureIssues.append(message)
       },
     ) { test in
-      await test.perform {
-        sut.state.reference = first!
-        sut.state.reference = second!
+      try await test.perform {
+        sut.state.reference = try #require(first)
+        sut.state.reference = try #require(second)
         sut.state.reference = current
         first = nil
         second = nil
@@ -172,9 +172,9 @@ struct JournalPolicyTests {
         infrastructureIssues.append(message)
       },
     ) { test in
-      await test.perform {
+      try await test.perform {
         service.terminate()
-        try? await test._waitForSessionFailureForProof()
+        try await test._waitForSessionFailureForProof()
         sut.state.count = 1
         sut.state.status = "overflow"
       }
@@ -273,8 +273,8 @@ struct JournalPolicyTests {
     sut.state.reference = try #require(initial)
 
     try await observe(sut) { test in
-      await test.perform {
-        sut.state.reference = committed!
+      try await test.perform {
+        sut.state.reference = try #require(committed)
       }
       sut.state.reference = current
       initial = nil
@@ -290,8 +290,8 @@ struct JournalPolicyTests {
 
       var retainedUntilEnd: TestingReference? = TestingReference()
       endProbe = WeakReference(retainedUntilEnd)
-      await test.perform {
-        sut.state.reference = retainedUntilEnd!
+      try await test.perform {
+        sut.state.reference = try #require(retainedUntilEnd)
       }
       sut.state.reference = current
       retainedUntilEnd = nil
@@ -403,8 +403,8 @@ struct JournalPolicyTests {
       issueRecorder: { _, _ in },
     ) { test in
       escapedTest = test
-      sut.state.reference = first!
-      sut.state.reference = second!
+      sut.state.reference = try #require(first)
+      sut.state.reference = try #require(second)
       sut.state.reference = current
       first = nil
       second = nil

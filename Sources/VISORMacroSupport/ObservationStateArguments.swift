@@ -10,17 +10,6 @@ package enum ObservationStateSequenceNaming: Equatable {
 
   // MARK: Package
 
-  package var attributeArgument: String? {
-    switch self {
-    case .snapshots:
-      nil
-    case .values:
-      "observedAs: .values"
-    case .named(let name):
-      "observedAs: .named(\"\(name)\")"
-    }
-  }
-
   package func memberName(for stateName: String) -> String {
     switch self {
     case .snapshots:

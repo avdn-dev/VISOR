@@ -63,6 +63,6 @@ struct BindingNamespaceDiagnostic: DiagnosticMessage {
   }
 
   var severity: DiagnosticSeverity {
-    macroName == "LazyViewModel" ? .warning : .error
+    .error
   }
 }

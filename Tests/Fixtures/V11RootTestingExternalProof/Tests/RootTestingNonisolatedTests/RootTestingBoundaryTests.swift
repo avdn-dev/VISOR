@@ -14,7 +14,6 @@ struct RootTestingBoundaryTests {
       try await counter.wait()
     }
     try await counterWaitStarted.wait()
-    await Task.yield()
     counterWait.cancel()
 
     await #expect(throws: CancellationError.self) {
