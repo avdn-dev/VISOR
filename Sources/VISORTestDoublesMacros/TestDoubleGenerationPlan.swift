@@ -3,6 +3,8 @@
 //  VISOR
 //
 
+import VISORMacroSupport
+
 // MARK: - TestDoubleStoredPropertyPlan
 
 struct TestDoubleStoredPropertyPlan {

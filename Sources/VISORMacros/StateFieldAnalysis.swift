@@ -1,5 +1,6 @@
 import SwiftDiagnostics
 import SwiftSyntax
+import VISORMacroSupport
 
 // MARK: - UnsupportedStateFieldDiagnostic
 
@@ -80,18 +81,6 @@ enum StateFieldFixIt: String, FixItMessage {
 }
 
 extension AttributeListSyntax {
-  func visorAttribute(named name: String) -> AttributeSyntax? {
-    compactMap { $0.as(AttributeSyntax.self) }.first { attribute in
-      attribute.attributeName.trimmedDescription
-        .split(separator: ".")
-        .last == Substring(name)
-    }
-  }
-
-  func visorContains(named name: String) -> Bool {
-    visorAttribute(named: name) != nil
-  }
-
   func unsupportedStateAttribute(
     allowingGeneratedAttribute: Bool = false
   ) -> AttributeSyntax? {

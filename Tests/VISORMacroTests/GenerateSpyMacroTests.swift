@@ -8,8 +8,9 @@
 import SwiftSyntaxMacros
 import Testing
 
-#if canImport(VISORMacros)
-import VISORMacros
+#if canImport(VISORTestDoublesMacros) && canImport(VISORObservationMacros)
+import VISORObservationMacros
+import VISORTestDoublesMacros
 
 private let testMacros: [String: Macro.Type] = [
   "GenerateSpy": GenerateTestDoublesSpyMacro.self,

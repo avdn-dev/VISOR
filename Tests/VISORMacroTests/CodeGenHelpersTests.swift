@@ -5,8 +5,8 @@
 
 import Testing
 
-#if canImport(VISORMacros)
-@testable import VISORMacros
+#if canImport(VISORTestDoublesMacros)
+@testable import VISORTestDoublesMacros
 
 @Suite("Code Generation Helpers")
 struct CodeGenHelpersTests {

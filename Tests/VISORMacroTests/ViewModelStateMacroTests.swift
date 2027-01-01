@@ -1,6 +1,5 @@
 import SwiftDiagnostics
 import SwiftSyntaxMacros
-import SwiftSyntaxMacrosTestSupport
 import Testing
 
 #if canImport(VISORMacros)

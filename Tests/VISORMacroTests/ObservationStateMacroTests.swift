@@ -1,6 +1,6 @@
 import SwiftSyntaxMacros
 import Testing
-@testable import VISORMacros
+@testable import VISORObservationMacros
 
 @Suite("ObservationState macro")
 struct ObservationStateMacroTests {

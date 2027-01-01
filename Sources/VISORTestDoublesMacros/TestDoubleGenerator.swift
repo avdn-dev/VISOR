@@ -8,6 +8,7 @@
 import SwiftDiagnostics
 import SwiftSyntax
 import SwiftSyntaxMacros
+import VISORMacroSupport
 
 // MARK: - TestDoubleKind
 

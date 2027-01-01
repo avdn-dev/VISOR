@@ -5,6 +5,6 @@
 ///   implementation closure is configured.
 @attached(peer)
 public macro DefaultReturn<T>(_ defaultReturn: T) = #externalMacro(
-  module: "VISORMacros",
+  module: "VISORTestDoublesMacros",
   type: "DefaultValueMacro",
 )

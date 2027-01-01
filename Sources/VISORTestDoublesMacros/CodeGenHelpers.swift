@@ -7,17 +7,7 @@
 
 import SwiftParser
 import SwiftSyntax
-
-// MARK: - AttributeName
-
-enum AttributeName {
-  static let bound = "Bound"
-  static let reaction = "Reaction"
-  static let defaultValue = "DefaultValue"
-  static let defaultReturn = "DefaultReturn"
-  static let observable = "Observable"
-  static let observationState = "ObservationState"
-}
+import VISORMacroSupport
 
 // MARK: - Default Value Helper
 
@@ -185,7 +175,7 @@ func hasUnknownTypeDefaults(properties: [ProtocolPropertyInfo], methods: [Protoc
 /// Methods that share a base name are disambiguated by appending camelCased parameter labels.
 ///
 /// Example: `func load(byId:)` and `func load(matching:)` produce `loadById` and `loadMatching`.
-/// For unlabeled parameters (`_`), the parameter type name is used (stripped of punctuation)
+/// For unlabelled parameters (`_`), the parameter type name is used (stripped of punctuation)
 /// so generated names depend only on the public API surface.
 ///
 /// If labels alone still collide (same name and labels, different return types),
@@ -427,90 +417,6 @@ func buildMethodSignature(_ method: ProtocolMethodInfo, access: String = "") -> 
   let returnSuffix = method.returnType.map { " -> \($0)" } ?? ""
   let whereSuffix = method.genericWhereClause.map { " \($0)" } ?? ""
   return "\(prefix)func \(method.name)\(method.genericParameterClause)(\(params))\(asyncSuffix)\(throwsSuffix)\(returnSuffix)\(whereSuffix)"
-}
-
-// MARK: - Access Level Helper
-
-/// Returns the access-level keyword for any declaration group (class, struct, enum, etc.)
-/// or empty string for `internal` (Swift's default, omitted to reduce noise).
-func accessLevel(of declaration: some DeclGroupSyntax) -> String {
-  for modifier in declaration.modifiers {
-    switch modifier.name.text {
-    case "open", "public", "package", "fileprivate", "private":
-      return modifier.name.text
-    default:
-      continue
-    }
-  }
-  return ""
-}
-
-// MARK: - Protocol Extension Helper
-
-func makeProtocolExtension(
-  for type: some TypeSyntaxProtocol,
-  conformingTo protocolName: String,
-) -> ExtensionDeclSyntax {
-  let extensionDecl: DeclSyntax = """
-    extension \(type.trimmed): @MainActor \(raw: protocolName) {}
-    """
-  return extensionDecl.cast(ExtensionDeclSyntax.self)
-}
-
-// MARK: - String Extension
-
-extension String {
-  var capitalisedFirst: String {
-    guard let first else { return self }
-    return first.uppercased() + dropFirst()
-  }
-
-  var trimmingWhitespace: String {
-    let start = firstIndex(where: { !$0.isWhitespace }) ?? startIndex
-    let end = lastIndex(where: { !$0.isWhitespace }).map(index(after:)) ?? endIndex
-    if start == startIndex, end == endIndex { return self }
-    return String(self[start..<end])
-  }
-
-  func containsTypeIdentifier(_ identifier: String) -> Bool {
-    var current = startIndex
-    while current < endIndex {
-      guard self[current...].hasPrefix(identifier) else {
-        formIndex(after: &current)
-        continue
-      }
-
-      let range = current..<index(current, offsetBy: identifier.count)
-      let before = range.lowerBound == startIndex ? nil : self[index(before: range.lowerBound)]
-      let after = range.upperBound == endIndex ? nil : self[range.upperBound]
-      let hasIdentifierBoundaryBefore = before.map { !$0.isIdentifierCharacter } ?? true
-      let hasIdentifierBoundaryAfter = after.map { !$0.isIdentifierCharacter } ?? true
-      if hasIdentifierBoundaryBefore, hasIdentifierBoundaryAfter {
-        return true
-      }
-
-      formIndex(after: &current)
-    }
-
-    return false
-  }
-
-  func firstRange(of needle: String) -> Range<String.Index>? {
-    var current = startIndex
-    while current < endIndex {
-      if self[current...].hasPrefix(needle) {
-        return current..<index(current, offsetBy: needle.count)
-      }
-      formIndex(after: &current)
-    }
-    return nil
-  }
-}
-
-extension Character {
-  fileprivate var isIdentifierCharacter: Bool {
-    isLetter || isNumber || self == "_"
-  }
 }
 
 extension ProtocolMethodInfo {

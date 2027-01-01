@@ -2,6 +2,7 @@ import SwiftDiagnostics
 import SwiftParser
 import SwiftSyntax
 import SwiftSyntaxMacros
+import VISORMacroSupport
 
 // MARK: - ProtocolPropertyInfo
 

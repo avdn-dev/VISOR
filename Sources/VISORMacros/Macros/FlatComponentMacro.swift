@@ -3,6 +3,7 @@ import SwiftSyntax
 import SwiftSyntaxBuilder
 import SwiftSyntaxMacros
 import VISORComponentSyntax
+import VISORMacroSupport
 
 // MARK: - LazyViewModelMacro + MemberAttributeMacro, ExtensionMacro
 

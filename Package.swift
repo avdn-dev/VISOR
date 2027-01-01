@@ -60,15 +60,31 @@ let package = Package(
     ),
     .testTarget(name: "VISORLintTests", dependencies: ["VISORLintRules"]),
     .target(
+      name: "VISORMacroSupport",
+      dependencies: [
+        .product(name: "SwiftParser", package: "swift-syntax"),
+        .product(name: "SwiftSyntax", package: "swift-syntax"),
+      ],
+    ),
+    .macro(
+      name: "VISORObservationMacros",
+      dependencies: [
+        "VISORMacroSupport",
+        .product(name: "SwiftDiagnostics", package: "swift-syntax"),
+        .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
+        .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
+      ],
+    ),
+    .target(
       name: "VISORObservation",
-      dependencies: ["VISORMacros"],
+      dependencies: ["VISORObservationMacros"],
     ),
 
     .macro(
       name: "VISORMacros",
       dependencies: [
         "VISORComponentSyntax",
-        .product(name: "SwiftBasicFormat", package: "swift-syntax"),
+        "VISORMacroSupport",
         .product(name: "SwiftDiagnostics", package: "swift-syntax"),
         .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
         .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
@@ -88,9 +104,19 @@ let package = Package(
       dependencies: ["VISOR", "VISORObservation"],
     ),
 
+    .macro(
+      name: "VISORTestDoublesMacros",
+      dependencies: [
+        "VISORMacroSupport",
+        .product(name: "SwiftDiagnostics", package: "swift-syntax"),
+        .product(name: "SwiftParser", package: "swift-syntax"),
+        .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
+        .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
+      ],
+    ),
     .target(
       name: "VISORTestDoubles",
-      dependencies: ["VISORMacros"],
+      dependencies: ["VISORTestDoublesMacros"],
     ),
 
     .testTarget(
@@ -118,7 +144,11 @@ let package = Package(
       name: "VISORMacroTests",
       dependencies: [
         "VISORMacros",
-        .product(name: "SwiftSyntaxMacrosTestSupport", package: "swift-syntax"),
+        "VISORObservationMacros",
+        "VISORTestDoublesMacros",
+        .product(name: "SwiftDiagnostics", package: "swift-syntax"),
+        .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
+        .product(name: "SwiftSyntaxMacrosGenericTestSupport", package: "swift-syntax"),
       ],
     ),
   ],

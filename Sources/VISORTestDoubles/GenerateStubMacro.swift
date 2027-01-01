@@ -6,6 +6,6 @@
 /// - Parameter traits: Options that specialise the generated stub.
 @attached(peer, names: prefixed(Stub))
 public macro GenerateStub(_ traits: TestDoubleTrait...) = #externalMacro(
-  module: "VISORMacros",
+  module: "VISORTestDoublesMacros",
   type: "GenerateTestDoublesStubMacro",
 )

@@ -33,6 +33,12 @@ else
   macro_plugin=$bin_path/VISORMacros
 fi
 
+if [ -x "$bin_path/VISORObservationMacros-tool" ]; then
+  observation_macro_plugin=$bin_path/VISORObservationMacros-tool
+else
+  observation_macro_plugin=$bin_path/VISORObservationMacros
+fi
+
 typecheck_probe() {
   target=$1
   shift
@@ -49,6 +55,7 @@ typecheck_probe() {
     -D DEBUG \
     -I "$modules_path" \
     -load-plugin-executable "$macro_plugin#VISORMacros" \
+    -load-plugin-executable "$observation_macro_plugin#VISORObservationMacros" \
     "$@" \
     "$proof_directory/Sources/$target"/*.swift
 }

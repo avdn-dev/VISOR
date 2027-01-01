@@ -25,7 +25,7 @@ public enum ObservationStateSequenceName: Sendable {
 /// actors do not use this annotation.
 @attached(member, names: arbitrary)
 public macro ObservationStateRequirements() = #externalMacro(
-  module: "VISORMacros",
+  module: "VISORObservationMacros",
   type: "ObservationStateRequirementsMacro",
 )
 
@@ -108,7 +108,7 @@ public macro ObservationStateRequirements() = #externalMacro(
 )
 @attached(peer, names: arbitrary)
 public macro ObservationState() = #externalMacro(
-  module: "VISORMacros",
+  module: "VISORObservationMacros",
   type: "ObservationStateMacro",
 )
 
@@ -125,7 +125,7 @@ public macro ObservationState() = #externalMacro(
 public macro ObservationState(
   observedAs naming: ObservationStateSequenceName
 ) = #externalMacro(
-  module: "VISORMacros",
+  module: "VISORObservationMacros",
   type: "ObservationStateMacro",
 )
 
@@ -140,7 +140,7 @@ public macro ObservationState(
 public macro ObservationState<Value: Sendable>(
   initial: Value
 ) = #externalMacro(
-  module: "VISORMacros",
+  module: "VISORObservationMacros",
   type: "ObservationStateRequirementMacro",
 )
 
@@ -155,6 +155,6 @@ public macro ObservationState<Value: Sendable>(
   initial: Value,
   observedAs naming: ObservationStateSequenceName,
 ) = #externalMacro(
-  module: "VISORMacros",
+  module: "VISORObservationMacros",
   type: "ObservationStateRequirementMacro",
 )

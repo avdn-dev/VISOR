@@ -18,14 +18,8 @@ struct VISORPlugin: CompilerPlugin {
     LazyViewModelMacro.self,
     PreparedViewBodyMacro.self,
     ReactionMacro.self,
-    ObservationStateMacro.self,
-    ObservationStateRequirementMacro.self,
-    ObservationStateRequirementsMacro.self,
     ViewModelMacro.self,
     ViewModelStateMacro.self,
     ViewModelStateFieldMacro.self,
-    DefaultValueMacro.self,
-    GenerateTestDoublesStubMacro.self,
-    GenerateTestDoublesSpyMacro.self,
   ]
 }

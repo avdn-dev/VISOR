@@ -1,8 +1,8 @@
 import SwiftSyntaxMacros
 import Testing
 
-#if canImport(VISORMacros)
-import VISORMacros
+#if canImport(VISORTestDoublesMacros)
+import VISORTestDoublesMacros
 
 private let correctnessMacros: [String: Macro.Type] = [
   "GenerateSpy": GenerateTestDoublesSpyMacro.self,

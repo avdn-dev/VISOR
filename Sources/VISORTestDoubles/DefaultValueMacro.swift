@@ -5,6 +5,6 @@
 ///   initial storage.
 @attached(peer)
 public macro DefaultValue<T>(_ defaultValue: T) = #externalMacro(
-  module: "VISORMacros",
+  module: "VISORTestDoublesMacros",
   type: "DefaultValueMacro",
 )

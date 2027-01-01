@@ -3,14 +3,14 @@ import SwiftSyntax
 
 // MARK: - ObservationStateSequenceNaming
 
-enum ObservationStateSequenceNaming: Equatable {
+package enum ObservationStateSequenceNaming: Equatable {
   case snapshots
   case values
   case named(String)
 
-  // MARK: Internal
+  // MARK: Package
 
-  var attributeArgument: String? {
+  package var attributeArgument: String? {
     switch self {
     case .snapshots:
       nil
@@ -21,7 +21,7 @@ enum ObservationStateSequenceNaming: Equatable {
     }
   }
 
-  func memberName(for stateName: String) -> String {
+  package func memberName(for stateName: String) -> String {
     switch self {
     case .snapshots:
       "\(stateName)Snapshots"
@@ -36,11 +36,11 @@ enum ObservationStateSequenceNaming: Equatable {
 
 // MARK: - ObservationStateArguments
 
-struct ObservationStateArguments: Equatable {
-  let initialValueExpression: String?
-  let sequenceNaming: ObservationStateSequenceNaming
+package struct ObservationStateArguments: Equatable {
+  package let initialValueExpression: String?
+  package let sequenceNaming: ObservationStateSequenceNaming
 
-  static func parse(from attribute: AttributeSyntax) -> Result<Self, ObservationStateArgumentError> {
+  package static func parse(from attribute: AttributeSyntax) -> Result<Self, ObservationStateArgumentError> {
     guard let arguments = attribute.arguments else {
       return .success(Self(initialValueExpression: nil, sequenceNaming: .snapshots))
     }
@@ -86,7 +86,7 @@ struct ObservationStateArguments: Equatable {
 
 // MARK: - ObservationStateArgumentError
 
-enum ObservationStateArgumentError: Error, Equatable {
+package enum ObservationStateArgumentError: Error, Equatable {
   case invalidArguments
   case invalidCustomName
 }
